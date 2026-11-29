@@ -9,7 +9,7 @@ allowed-tools: Bash(looktap:*) Bash(npx @looktap/cli:*) Bash(npx -y @looktap/cli
 `looktap` lets you see, use and control the apps on an iPhone or Android device (simulator, emulator or real phone):
 the app the user is building, a system app or any other installed app. It reads the screen as text and taps by
 label. Every command is one short shell call that prints a few lines of plain text, so what worked can then become a
-script or a flow test the user's CI runs. Nothing is installed on simulators, emulators or Android devices unless the user asks for it (`runner install`, `wifi --always`); a real iPhone gets a small test runner (the *looktap runner* app). The helper starts on first use.
+script or a flow test the user's CI runs. Nothing is installed on simulators, emulators or Android devices unless the user asks for it (`runner install` and `wifi --always` both put the *looktap runner* app on an Android phone); a real iPhone gets a small test runner (the *looktap runner* app). The helper starts on first use.
 
 ## Quick start
 
@@ -223,6 +223,8 @@ here, `looktap skill <name>` prints it.
   command you run shows there as you run it. A device "in use by live (driven from the browser)" is the user
   touching it on that page: wait for them, don't `release` it. To let the user watch, suggest they run
   `looktap live` in their own terminal: it runs until Ctrl+C, so don't start it in yours (and MCP can't run it).
+  Its Troubleshoot panel lets the user restart looktap's helper or clear a device: a command that fails just after
+  that (the helper restarting) is simply run again.
 - **Against a live backend every tap is real.** Use the smallest amounts, and undo what you create.
 - **`reset` signs the user out** of most apps: ask before resetting an app someone else signed in to.
 - **Set back what you change.** Appearance, text size, the status bar, the orientation, a foldable's fold and the
@@ -252,10 +254,17 @@ here, `looktap skill <name>` prints it.
   `metro`, `ps <app>` and `logs` instead of `adb install`, `adb reverse`, `pidof` and `adb logcat`. The names other
   tools use work too: `terminate` is `stop`, `screenshot` is `shot`.
 - **A device that doesn't answer** fails within 20 s with what's wrong (the adb server, the USB link, the device).
-  A slow USB link: `looktap wifi -d <serial>`, and looktap drives the phone over Wi-Fi from then on. Otherwise run
-  `looktap doctor -d <serial>` and follow its steps; never `adb kill-server` or `pkill adb` yourself, which cuts
-  off other sessions' log captures (`doctor --fix` restarts adb safely). `device busy: …` means another session is
-  driving the device: tell the user, don't loop. `looktap who` shows who's using it
+  A slow link is slow, not stuck: looktap warns, waits longer for each call, and commands crawl but work. A phone
+  also on Wi-Fi (`looktap wifi -d <serial>`, the cable can stay in) is driven over Wi-Fi by itself while USB is slow
+  or stalled. Otherwise run `looktap doctor -d <serial>` and follow its steps; never `adb kill-server`, `pkill adb`
+  or `kill` on a device tool yourself, which cuts off other sessions (`doctor --fix` restarts adb safely).
+- **Something holding the device** (a stuck old helper or runner session, adb calls left behind, another tool):
+  `looktap who <device>` lists everything holding it, with pid, age, who started it, and whether it's in use or
+  left over. `looktap release <device> --all` clears the left-overs and looktap's own way in, and says what it did:
+  safe to run. What someone may be using (another agent mid-command, the user on `live`, Appium, WebDriverAgent,
+  Maestro, scrcpy) is listed, not stopped: `--force` stops it, so **ask the user before `--force`**. An error that
+  names a holder and the command to clear it means the same: run `release --all` yourself, ask before `--force`.
+  `device busy: …` means another session is driving the device: tell the user, don't loop
   ([references/devices.md](references/devices.md)).
 - **If a command says the device is locked** (Android phones too: `devices` shows `locked`, or `screen off`), ask the user to unlock it. Don't retry in a loop, and never enter a
   passcode unless they gave it to you for this device. `looktap devices` shows `locked` up front; in a long

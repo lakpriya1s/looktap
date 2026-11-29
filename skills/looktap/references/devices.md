@@ -20,7 +20,9 @@ looktap boot Pixel_9a --headless
 looktap live
 looktap live --port 4480 --host 0.0.0.0 --control
 # Android, only when the user asks for it: the looktap runner app, a screen on the phone showing what you do there,
-# with Allow control (the person can pause you) and Show touches switches. It installs com.looktap.app
+# with Allow control (the person can pause you) and Show touches switches, and a Troubleshoot card for whoever holds
+# the phone (the link's round trip, Wireless debugging, Keep it on, restart looktap's helper, Developer options).
+# It installs com.looktap.app, the same app `wifi --always` uses
 looktap runner install
 looktap runner remove
 looktap shutdown Pixel_9a
@@ -85,13 +87,14 @@ Every adb call looktap makes has a timeout (15 s, `LOOKTAP_ADB_TIMEOUT` in secon
 probes the way to the device (cached 10 s). A stuck link fails at once and names the layer that failed: the adb
 server on this computer, the USB link, the device, the app or looktap's helper. It's never reported as "not
 installed". A slow link (a round trip over 3 s, up to the timeout + 5 s) is not stuck: looktap warns, and gives each
-adb call at least three round trips. A phone whose USB link is slow or stalled, but which is on Wi-Fi too
+adb call at least three round trips (`LOOKTAP_ADB_TIMEOUT=60` gives a slower one longer). A phone whose USB link is slow or stalled, but which is on Wi-Fi too
 (`looktap wifi -d <serial>`, the cable can stay in), is driven over Wi-Fi by itself, still under its USB serial.
 
 ```bash
 # the way to one Android device, layer by layer: the adb server (version, pid) and every adb process on this
 # computer, the device's state and round-trip time, its USB path (a warning when it goes through hubs), the
-# adb reverse rules, the lock screen, and whether --app is installed. Prints the recovery steps when one fails
+# adb reverse rules, the lock screen, whether --app is installed, and, when USB is slow, whether the same phone
+# answers over Wi-Fi. Prints the recovery steps when the phone itself doesn't answer well
 looktap doctor -d R83Y30R6V6M --app com.example.app
 # restart the adb server: lists who it will cut off first and asks; --yes doesn't ask. Puts adb reverse back after.
 # It doesn't restart when the server and the phone both answer (slowly or not): a restart can't speed up a cable
@@ -111,15 +114,20 @@ looktap release R83Y30R6V6M
 looktap release R83Y30R6V6M --all
 ```
 
-If the phone is stuck, in this order: 1. `looktap wifi -d <serial>` (looktap then drives it over Wi-Fi while USB is
-slow), 2. `looktap doctor -d <serial> --fix --yes` (restarts the adb server), 3. replug the USB cable straight into
-the computer, not a hub, 4. toggle USB debugging off and on, and accept the prompt again, 5. reboot the phone. **Never `adb kill-server` or `pkill adb` yourself:** that cuts off every other session's log
+If the phone is stuck, in this order: 1. `looktap release <serial> --all` (an old helper, adb calls left behind),
+2. `looktap wifi -d <serial>` (looktap then drives it over Wi-Fi while USB is slow), 3. `looktap doctor -d <serial>
+--fix --yes` (restarts the adb server), 4. replug the USB cable straight into the computer, not a hub, 5. toggle USB
+debugging off and on, and accept the prompt again (the looktap runner app's Open Developer options goes there), 6.
+reboot the phone. An iPhone whose runner won't start: `looktap release <udid> --all` stops looktap's older runner
+sessions; when the error names WebDriverAgent or Maestro holding the phone (one UI test session at a time), ask the
+user before `--all --force` stops it. **Never `adb kill-server` or `pkill adb` yourself:** that cuts off every other session's log
 capture without a word. `doctor --fix` names them first, warns looktap ones (their captures re-attach and record
 the gap), and puts the reverse rules back.
 
 A command that changes the device (tap, type, launch, install, stop, location) holds it alone while it runs; another
 agent's command waits up to 10 s (`--busy-wait <s>`) and then fails with `device busy: <owner> running "<command>"
-for 2m14s`. Don't loop on that: tell the user another session is using the device. Reading the screen, screenshots
+for 2m14s` (with its pid). Don't loop on that: tell the user another session is using the device. The message also
+says `release --all --force` stops it, if that session is gone or stuck: that's the user's call, not yours. Reading the screen, screenshots
 and log streams share it. Set `LOOKTAP_OWNER` to name your session in `who`.
 
 ```bash

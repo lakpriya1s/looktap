@@ -335,7 +335,8 @@ over another (see [touches](#show-where-it-taps-touches)).
 Its **Troubleshoot** card is for a phone looktap is slow to reach, or can't reach: the **Link** (USB or Wi-Fi, and the
 round trip looktap measured on its last command, marked slow over 3 s, and why when looktap moved it to Wi-Fi), a
 **Wireless debugging** switch (Android 11+: on, looktap drives the phone over Wi-Fi while USB is slow or stalled,
-with the cable still in), **Restart looktap's helper** (a fresh connection to the screen) and **Open Developer
+with the cable still in), **Keep it on** (back on after a restart and whenever the phone joins Wi-Fi: the same as
+`looktap wifi --always`, which uses this app), **Restart looktap's helper** (a fresh connection to the screen) and **Open Developer
 options** (to turn USB debugging off and on, which works even when the helper isn't running).
 It talks only to looktap's helper on the same phone, over the phone's own loopback, and the helper answers no other
 app. `looktap runner remove` takes it off.
@@ -753,6 +754,15 @@ bar lists the iOS simulators and Android emulators that aren't running, and star
 watch it here); its tile appears once it's up. **Shut down** under a simulator or emulator stops it after a second
 click. If an agent is using it at that moment, the page says who and leaves it running. Real phones have neither.
 
+**Troubleshoot** (top right, with Control on) is for a device that's slow or stuck. It works for a device with no
+picture too, the stuck one above all: with Control on, its name along the top opens it. It shows the way to the
+device (an Android phone's USB round trip and whether it's also on Wi-Fi; an iPhone's USB, Wi-Fi and CoreDevice
+tunnel), switches for **Wireless debugging** and **Keep it on** on an Android phone, and everything holding the
+device, as [`looktap who <device>`](#when-a-device-is-slow-stuck-or-held) lists it: what's in use, what's left over,
+what stays. Then **Restart looktap's helper** (or an iPhone's runner session), **Clear left-overs** (`release
+--all`) and **Stop everything** (`release --all --force`, after a second click). Every fix shows in Activity. It
+asks the device on a thread of its own, so the other pictures don't stall while a stuck link takes its time.
+
 **Activity** (top right) lists every looktap command as it runs, from any terminal, agent, MCP client or the page
 itself, with the device, how long it took, and why it failed when it did. looktap keeps them in
 `~/.looktap/activity.jsonl` (at most 512 KB: it drops its older half past that). Typed text (`type`, `paste`,
@@ -765,6 +775,49 @@ itself, with the device, how long it took, and why it failed when it did. lookta
 - It needs a terminal of its own (it runs until Ctrl+C), so it isn't available over MCP.
 - **Nothing is saved** unless you click Screenshot or Record. Frames go from the device to the page and are gone:
   none is written to disk, on the Mac or the device.
+
+### When a device is slow, stuck or held
+
+```bash
+looktap doctor -d R83Y30R6V6M            # the way to it, layer by layer, and what to do
+looktap who R83Y30R6V6M                  # everything holding it
+looktap release R83Y30R6V6M --all        # clear the left-overs, so the next command starts clean
+```
+
+**A slow link isn't a stuck one.** Each Android command probes the way to the phone first. A round trip over 3 s
+gets a warning and longer timeouts for every adb call (three round trips each, up to 2 minutes): commands crawl,
+but they work. Past the adb timeout plus 5 s (20 s; `LOOKTAP_ADB_TIMEOUT` raises it) the link counts as stalled,
+and the error says what didn't answer, for how long, and that it's the link, not the adb server. A phone that's on
+Wi-Fi as well (`looktap wifi`, the cable can stay in) is driven over Wi-Fi by itself while USB is slow or stalled,
+still under its USB serial: hubs and worn cables are the usual cause, and Wi-Fi usually answers at once. `doctor
+-d` shows whether it does, and `--fix` only restarts adb when a restart can help.
+
+**`looktap who <device>`** lists everything holding a device (an Android phone, an iPhone or a simulator), each
+with its pid, how long it has run, what started it, and whether it's in use or left over:
+
+| | Android | iPhone and simulator |
+|---|---|---|
+| looktap | commands holding it, `live` streaming it, `mcp`; its helper on the phone and the adb forward to it | commands holding it, `live`, `mcp`; the runner session (`xcodebuild test-without-building`, or testmanagerd on iOS 16 and older; older ones marked replaced), the simulator helper |
+| Left behind | adb calls whose parent is gone, or that have run for 10 minutes without streaming | simctl and devicectl calls the same way |
+| Other tools | scrcpy, Appium, Maestro, Android Studio; on the phone Appium's servers, Maestro, scrcpy's server, a uiautomator dump | WebDriverAgent, Maestro, iproxy, pymobiledevice3 or go-ios tunnels, idb, Instruments |
+| The way to it | adb forwards and reverses, the USB serial and the Wi-Fi id of the same phone | USB (usbmuxd), Wi-Fi, the CoreDevice tunnel |
+
+iOS gives the Mac no list of a phone's processes, so another tool's runner on an iPhone shows as its session on the
+Mac. Holds whose process is gone are cleared as `who` runs.
+
+**`looktap release <device> --all`** clears what nobody is using and says each thing it did: dead holds, the
+calls left behind, and looktap's own way in when no looktap command is running (its helper and forwards on an
+Android phone, an iPhone's runner sessions, the simulator helper). The next command starts them fresh. It keeps
+the `adb reverse` rules (Metro), the looktap runner app, and the CoreDevice tunnel (macOS's, shared with Xcode).
+What someone may be using, another agent mid-command, `live` streaming the device, or any tool that isn't
+looktap, is listed and left alone; `--force` stops it too, after asking (`--yes`: without). The same is in
+[`looktap live`](#watch-every-device-in-your-browser-live)'s Troubleshoot panel and, for whoever holds an Android
+phone, in the [runner app](#the-runner-app-on-the-phone)'s Troubleshoot card.
+
+**Errors name what's in the way.** A busy device names the command holding it, its pid, and `release --all --force`
+for when that session is gone. A stalled link names the adb calls left waiting on it. An Android helper that won't
+answer names Appium or another tool on the phone. An iPhone runner that won't start names WebDriverAgent, Maestro
+or an older looktap session holding the phone (only one UI test session can drive an iPhone).
 
 ### Start from a clean state: install, reset, permissions
 
@@ -1285,7 +1338,7 @@ to settle unless asked (`--ls`).
 | `looktap wifi [--tcpip\|--always\|--off]` | An Android phone on USB: connects it over Wi-Fi as well, so the cable can come out. Android 11+: turns on Wireless debugging and waits until adb reaches it (the phone may ask "Allow wireless debugging on this network?" first); older Android, or `--tcpip`: `adb tcpip 5555` and `adb connect`. `-d` with the USB serial still finds the phone once it's unplugged. Either way the phone turns it off when it restarts: plug in and run `wifi` again, or once `wifi --always` (Android 11+): the looktap runner app (`com.looktap.app`, installed or updated, the same app as `looktap runner`) then turns Wireless debugging back on by itself after a restart and whenever the phone joins Wi-Fi, before the first unlock too. Its Troubleshoot card has the same **Keep it on** switch; `wifi --off` turns it off and leaves the app. A network the phone wasn't told to always allow still asks first, and if someone turns Wireless debugging off (or declines that prompt), it stays off until the phone next joins Wi-Fi. (Until runner 2 this was a separate app, `com.looktap.wifi`: `runner install` and `wifi --always` replace it, keeping it on) |
 | `looktap pair <code> [host:port]` | An Android phone with no cable: pairs this computer with it over Wi-Fi using the six-digit code from Developer options → Wireless debugging → Pair device with pairing code (looktap finds the phone on the network; or pass the host:port shown under the code), then connects. Once paired, adb reconnects by itself whenever Wireless debugging is on |
 | `looktap connect <host[:port]>` | An Android device with no cable and no pairing code: connects to the address its debugging screen shows, such as a Wear OS watch's Developer options → Debug over Wi-Fi (Galaxy Watch 4 and others like it), or any device after `adb tcpip`. Port 5555 when left out. Checks the address answers first, then waits up to a minute while the device asks "Allow debugging?". It goes off when the device restarts: turn it back on and run `connect` again. See [Wear OS watches](#wear-os-watches) |
-| `looktap doctor [-d <device>]` | Checks Node, Xcode and the simulator frameworks, adb, booted devices and the agent skill (an outdated copy counts only for the agent running `doctor`). With `-d`, the way to that device: a real iPhone's pairing, Developer Mode, CoreDevice tunnel and usbmuxd, lock state, which routes its runner answers on and which one commands use, and the signing team; an Android device's way, layer by layer: the adb server (version, pid, uptime) and every adb process on the Mac with how long it has run, the device's state and shell round-trip time (ok, slow, unresponsive, unauthorized, offline, or the adb server itself stuck), its USB port path with a warning when it goes through hubs, the `adb reverse` rules, the lock state, and whether `--app` is installed. When something is wrong, the recovery steps in order. `--fix` restarts the adb server: it first lists every looktap command and adb process that will be cut off and asks (`--yes` skips that), warns looktap holders, and puts the `adb reverse` rules back afterwards |
+| `looktap doctor [-d <device>]` | Checks Node, Xcode and the simulator frameworks, adb, booted devices and the agent skill (an outdated copy counts only for the agent running `doctor`). With `-d`, the way to that device: a real iPhone's pairing, Developer Mode, CoreDevice tunnel and usbmuxd, lock state, which routes its runner answers on and which one commands use, and the signing team; an Android device's way, layer by layer: the adb server (version, pid, uptime) and every adb process on the Mac with how long it has run, the device's state and shell round-trip time (ok, slow, unresponsive, unauthorized, offline, or the adb server itself stuck), its USB port path with a warning when it goes through hubs, whether the same phone answers over Wi-Fi when USB is slow, the `adb reverse` rules, the lock state, and whether `--app` is installed. When the phone doesn't answer well, the recovery steps in order. `--fix` restarts the adb server, only when that can help (not when the server and the phone both answer, or the phone answers over Wi-Fi): it says so first, lists every looktap command and adb process that will be cut off and asks (`--yes` skips that; a shell that can't ask needs it), warns looktap holders, and puts the `adb reverse` rules back afterwards. See [When a device is slow, stuck or held](#when-a-device-is-slow-stuck-or-held) |
 | `looktap who [device]` | Who is using the devices: each looktap command running (exclusive for taps, typing, launch, install, stop, location; shared for logs and screenshots), with its owner, command, age and last heartbeat, and every adb or `idevicesyslog` process looktap didn't start, and `looktap live` while it shows a device in the browser. Holds whose process is gone are cleared. With a device (Android, iPhone or simulator): everything holding it, each with pid, age, who started it and whether it's in use or left over: looktap commands, `live` and `mcp`, looktap's runner session or helper, adb/simctl/devicectl calls, other tools (Appium, WebDriverAgent, Maestro, scrcpy, iproxy, idb, Instruments), adb forwards and reverses, what runs on an Android phone (looktap's helper, Appium's servers, scrcpy's server), and the ways to an iPhone (USB, Wi-Fi, the CoreDevice tunnel). A phone on USB and Wi-Fi is looked at under both ids. `LOOKTAP_OWNER` names a session |
 | `looktap release <device> [--force]` | Clears leases whose process is gone or silent for 30 s. `--force` clears live ones too, after asking (`--yes`: without) |
 | `looktap release <device> --all [--force]` | Clears everything left holding the device, so a new session starts clean, and says each thing it did. Without asking: dead holds, left-over adb, simctl and devicectl calls (their parent is gone), and looktap's own way in when no looktap command is running: its adb forwards and helper on an Android phone, its runner session on an iPhone (`xcodebuild` or testmanagerd, the older ones too), its simulator helper. Kept: adb reverse rules (Metro), the runner and Wi-Fi keeper apps, the CoreDevice tunnel. What someone may be using (a looktap command mid-run, `live` streaming the device, Appium, WebDriverAgent, Maestro, scrcpy, iproxy, idb, Instruments, an adb client looktap didn't start) is listed, and stopped only with `--force`, after asking (`--yes`: without) |
