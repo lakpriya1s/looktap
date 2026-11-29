@@ -123,3 +123,25 @@ test('did you mean: the command an agent guessed', () => {
   assert.equal(processDevice('idevicesyslog -u 61dc2ee1 -p app'), '61dc2ee1');
   assert.equal(processDevice('adb logcat'), null);
 });
+
+test('a holder blocked on a slow link (quiet) is not dead; who clears the leases whose process is gone', async () => {
+  const at = (ago) => new Date(Date.now() - ago).toISOString();
+  const sleeper = spawn('sleep', ['30']);
+  try {
+    // Silent 60 s, but it said it might be (an adb call on a slow link blocks it): alive.
+    writeFileSync(join(lease.LEASES, 'dev7.json'), JSON.stringify({ owner: 'slow', command: 'ls', started_at: at(90e3), heartbeat_at: at(60e3), pid: sleeper.pid, kind: 'exclusive', quiet_ms: 130e3 }));
+    assert.equal(lease.leases('dev7')[0].dead, false);
+    const held = await lease.acquire('dev8', { kind: 'exclusive', command: 'ls', wait: 0 });
+    held.quiet(130e3);
+    assert.equal(lease.leases('dev8')[0].quiet_ms, 130e3);
+    held.release();
+    // A lease whose process is gone: who clears it and says so, instead of listing it as DEAD.
+    writeFileSync(join(lease.LEASES, 'dev7.json'), JSON.stringify({ owner: 'gone', command: 'ls', started_at: at(9e5), heartbeat_at: at(8e5), pid: 999999, kind: 'exclusive' }));
+    const lines = whoLines('dev7');
+    assert.match(lines[0], /cleared 1 lease whose process is gone/);
+    assert.ok(!lines.some((l) => /DEAD/.test(l)));
+    assert.equal(lease.leases('dev7').length, 0);
+  } finally {
+    sleeper.kill();
+  }
+});

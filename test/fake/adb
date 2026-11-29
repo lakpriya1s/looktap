@@ -6,8 +6,13 @@
 //   unauthorized  the phone hasn't accepted this computer
 //   server-hung   adb devices never answers, but an open logcat stream keeps going (the server half-stuck)
 //   stale         healthy, but the newest line in the device's log is three hours old
+//   holders       healthy, with looktap's forward, its helper and Appium on the phone, and Metro's reverse rule
+//   usb-slow      FAKE123 is on USB and on Wi-Fi (wireless debugging): over USB it answers after FAKE_ADB_DELAY ms
+//                 (or never, with FAKE_ADB_DELAY=hang), over Wi-Fi at once
 (() => {
 const args = process.argv.slice(2);
+// Every call, one per line, for a test to check what was asked of adb.
+if (process.env.FAKE_ADB_LOG) process.getBuiltinModule('node:fs').appendFileSync(process.env.FAKE_ADB_LOG, `${args.join(' ')}\n`);
 const mode = process.env.FAKE_ADB_MODE || 'ok';
 const forever = () => setInterval(() => {}, 1e6);
 const out = (s) => process.stdout.write(s);
@@ -16,8 +21,10 @@ const rest = serial ? args.slice(2) : args;
 const sub = rest[0];
 
 if (sub === 'version') return void out('Android Debug Bridge version 1.0.41\nVersion 36.0.0\n');
+const WIFI = 'adb-FAKE123-qiMEaN._adb-tls-connect._tcp';
 if (sub === 'devices') {
   if (mode === 'server-hung') return void forever();
+  if (mode === 'usb-slow') return void out(`List of devices attached\nFAKE123                device usb:2-1.1.1 product:fake model:Fake_Phone transport_id:3\n${WIFI} device product:fake model:Fake_Phone transport_id:4\n`);
   const state = mode === 'unauthorized' ? 'unauthorized' : 'device';
   return void out(`List of devices attached\nFAKE123                device usb:2-1.1.1 product:fake model:Fake_Phone transport_id:3\n`.replace('device usb', `${state} usb`));
 }
@@ -35,6 +42,12 @@ if (mode === 'unauthorized') {
 if (mode === 'hang' || mode === 'server-hung') return void forever();
 const answer = () => {
   if (sub === 'get-state') return out('device\n');
+  if (mode === 'holders') {
+    if (sub === 'forward' && rest[1] === '--list') return out('FAKE123 tcp:50711 localabstract:looktap\nOTHER9 tcp:50712 localabstract:looktap\n');
+    if (sub === 'reverse' && rest[1] === '--list') return out('host-3 tcp:8081 tcp:8081\n');
+    if (sub === 'shell' && rest[1] === 'ps -A -o PID,USER,ETIME,ARGS')
+      return out('  PID USER         ELAPSED ARGS\n 4750 u0_a228   9-07:57:38 io.appium.settings\n 6672 shell          28:54 app_process / com.looktap.Server 1569381\n 7001 u0_a300          02:10 com.looktap.app\n 9000 shell          00:01 ps -A -o PID,USER,ETIME,ARGS\n');
+  }
   if (sub === 'reverse') return out(rest[1] === '--list' ? 'host-3 tcp:8081 tcp:8081\n' : '');
   if (sub === 'shell') {
     const cmd = rest.slice(1).join(' ');
@@ -49,6 +62,9 @@ const answer = () => {
   }
   return out('');
 };
-if (mode === 'slow') setTimeout(answer, Number(process.env.FAKE_ADB_DELAY || 4000));
+if (mode === 'usb-slow' && serial !== WIFI) {
+  if (process.env.FAKE_ADB_DELAY === 'hang') return void forever();
+  setTimeout(answer, Number(process.env.FAKE_ADB_DELAY || 4000));
+} else if (mode === 'slow') setTimeout(answer, Number(process.env.FAKE_ADB_DELAY || 4000));
 else answer();
 })();

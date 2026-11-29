@@ -40,8 +40,14 @@ test('a device that never answers: unresponsive, within the timeout, nothing lef
   mode('hang');
   const r = timed(() => health.probe('FAKE123', { fresh: true }));
   assert.equal(r.value.state, 'unresponsive');
-  assert.ok(r.ms < 4000, `took ${r.ms} ms`);
-  assert.match(health.explain('unresponsive', 'FAKE123').text, /did not answer in 2 s \(adb link stuck\); run looktap doctor -d FAKE123/);
+  // The probe waits the adb timeout (2 s here) and 5 s more: a link that slow is slow, not stuck.
+  assert.equal(r.value.limit, 7000);
+  assert.ok(r.ms < 9000, `took ${r.ms} ms`);
+  const { text } = health.explain('unresponsive', 'FAKE123', { ms: r.value.limit });
+  assert.match(text, /did not answer `adb shell echo ok` in 7 s, though adb lists it: the link to the phone is stalled.*not the adb server/);
+  assert.match(text, /looktap wifi -d FAKE123/);
+  assert.match(text, /LOOKTAP_ADB_TIMEOUT/);
+  assert.doesNotMatch(health.explain('unresponsive', 'emulator-5554').text, /looktap wifi/);
   assert.deepEqual(leftovers(), []);
 });
 
@@ -51,7 +57,8 @@ test('a stuck device is never "not installed": every adb call throws what is wro
   const r = timed(() => d.uidOf('com.example.app'));
   assert.ok(r.error instanceof StuckError, r.error?.message);
   assert.doesNotMatch(r.error.message, /not installed/);
-  assert.match(r.error.message, /did not answer in 2 s \(adb link stuck\); run looktap doctor -d FAKE123 \(it was running: adb shell cmd package list/);
+  assert.match(r.error.message, /did not answer `adb shell cmd package list` in 2 s, though adb lists it/);
+  assert.match(r.error.message, /run looktap doctor -d FAKE123/);
   assert.equal(r.error.layer, 'usb');
   assert.ok(r.ms < 6000, `took ${r.ms} ms`);
   assert.deepEqual(leftovers(), []);
@@ -59,11 +66,65 @@ test('a stuck device is never "not installed": every adb call throws what is wro
 
 test('a device that answers in 4 s: slow, with the latency', () => {
   mode('slow', { FAKE_ADB_DELAY: '3500', LOOKTAP_ADB_TIMEOUT: '2' });
-  // The probe's own timeout here is the default (min of the device timeout and 10 s): give it room.
-  const r = timed(() => health.probe('FAKE123', { fresh: true, timeout: 6000 }));
+  // Slower than the 2 s adb timeout, but within the probe's 7 s: slow, not stuck.
+  const r = timed(() => health.probe('FAKE123', { fresh: true }));
   assert.equal(r.value.state, 'slow');
   assert.ok(r.value.latency >= 3500 && r.value.latency < 6000);
-  assert.match(health.explain('slow', 'FAKE123', { latency: r.value.latency }).text, /answers, but slowly \(3\.\d s for a round trip\)/);
+  const { text } = health.explain('slow', 'FAKE123', { latency: r.value.latency });
+  assert.match(text, /answers, but slowly \(3\.\d s for a round trip\): looktap waits up to 1[2-9] s for each adb call/);
+  assert.match(text, /looktap wifi -d FAKE123/);
+});
+
+test('a slow link: every adb call gets at least three round trips, so slow still works', () => {
+  assert.equal(health.linkTimeout(15000, null), 15000);
+  assert.equal(health.linkTimeout(15000, 900), 15000);
+  assert.equal(health.linkTimeout(15000, 9600), 30800);
+  assert.equal(health.linkTimeout(15000, 90000), 120000);
+  assert.equal(health.linkTimeout(30000, 4000), 30000);
+  mode('slow', { FAKE_ADB_DELAY: '3000' });
+  // The adb timeout is 2 s: without the probe's round trip this call times out, with it it answers.
+  const d = new Android('FAKE123', {});
+  assert.ok(timed(() => d.uidOf('com.example.app')).error instanceof StuckError);
+  health.forget('FAKE123');
+  const p = d.health();
+  assert.equal(p.state, 'slow');
+  assert.ok(d.latency >= 3000);
+  const r = timed(() => d.uidOf('com.example.app'));
+  assert.equal(r.error, undefined, r.error?.message);
+  assert.equal(r.value, '10123');
+  health.forget('FAKE123');
+});
+
+test('slow or stalled over USB, but on Wi-Fi too: driven over Wi-Fi, under the same name', () => {
+  const WIFI = 'adb-FAKE123-qiMEaN._adb-tls-connect._tcp';
+  for (const delay of ['3000', 'hang']) {
+    mode('usb-slow', { FAKE_ADB_DELAY: delay });
+    health.forget('FAKE123');
+    const said = [];
+    const p = health.assertHealthy('FAKE123', { warn: (m) => said.push(m), twin: (ids) => ids.find((id) => id.includes('FAKE123')) ?? null });
+    assert.equal(p.via, WIFI);
+    assert.equal(p.state, 'ok');
+    assert.equal(p.over.state, delay === 'hang' ? 'unresponsive' : 'slow');
+    assert.match(said[0], delay === 'hang' ? /FAKE123 did not answer over USB in 7 s: driving it over Wi-Fi/ : /FAKE123 answers slowly over USB \(3\.\d s for a round trip\): driving it over Wi-Fi/);
+    // Kept for a minute: the next command goes straight to Wi-Fi, without waiting on USB.
+    const r = timed(() => health.assertHealthy('FAKE123', { warn: () => assert.fail('said again'), twin: () => assert.fail('looked again') }));
+    assert.equal(r.value.via, WIFI);
+    assert.ok(r.ms < 1500, `took ${r.ms} ms`);
+  }
+  // The driver: its adb calls go over Wi-Fi, and it is still known by its USB serial (leases, the activity log).
+  const d = new Android('FAKE123', {});
+  d.health();
+  assert.equal(d.serial, WIFI);
+  assert.equal(d.knownAs, 'FAKE123');
+  assert.equal(d.uidOf('com.example.app'), '10123');
+  // What hello tells the helper, for the runner app's Troubleshoot card: the Wi-Fi round trip, and why not USB.
+  const said = d.link();
+  assert.ok(said.rtt >= 0 && said.rtt < 1500);
+  assert.equal(said.usb.state, 'unresponsive');
+  assert.equal(said.usb.latency, null);
+  assert.deepEqual(new Android('FAKE123', {}).link(), {});
+  health.forget('FAKE123');
+  assert.deepEqual(leftovers(), []);
 });
 
 test('an unauthorized phone: says to accept the prompt', () => {

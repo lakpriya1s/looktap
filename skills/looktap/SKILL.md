@@ -251,8 +251,9 @@ here, `looktap skill <name>` prints it.
   `apps <id>` instead of `simctl listapps` or `pm list packages` to check an app is installed, `install`, `reverse`,
   `metro`, `ps <app>` and `logs` instead of `adb install`, `adb reverse`, `pidof` and `adb logcat`. The names other
   tools use work too: `terminate` is `stop`, `screenshot` is `shot`.
-- **A device that doesn't answer** fails within 15 s with what's wrong (the adb server, the USB link, the device).
-  Run `looktap doctor -d <serial>` and follow its steps; never `adb kill-server` or `pkill adb` yourself, which cuts
+- **A device that doesn't answer** fails within 20 s with what's wrong (the adb server, the USB link, the device).
+  A slow USB link: `looktap wifi -d <serial>`, and looktap drives the phone over Wi-Fi from then on. Otherwise run
+  `looktap doctor -d <serial>` and follow its steps; never `adb kill-server` or `pkill adb` yourself, which cuts
   off other sessions' log captures (`doctor --fix` restarts adb safely). `device busy: …` means another session is
   driving the device: tell the user, don't loop. `looktap who` shows who's using it
   ([references/devices.md](references/devices.md)).

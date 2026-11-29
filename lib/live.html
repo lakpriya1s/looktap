@@ -122,6 +122,35 @@
   .feed li .who { color: var(--mute); font-size: 12px; grid-column: 1 / -1; }
   .feed li .err { color: var(--bad); font-size: 12px; grid-column: 1 / -1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .feed .none { color: var(--mute); padding: 16px; font-size: 13px; }
+  /* Troubleshoot (with Control): the way to one device, what holds it, and the fixes. Beside the canvas, as Activity. */
+  .fixpanel { width: 380px; border-left: 1px solid var(--line); background: var(--bar); display: none; flex-direction: column; min-height: 0; overflow: auto; }
+  .fixpanel.on { display: flex; }
+  .fixpanel header { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+  .fixpanel h2 { font-size: 14px; margin: 0; }
+  .fixpanel header p { margin: 0; color: var(--mute); font-size: 12px; }
+  .fixpanel select { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 10px; padding: 6px 10px; }
+  .fixpanel .body { padding: 12px 16px; display: grid; gap: 12px; font-size: 13px; }
+  .fixpanel h3 { font-size: 12px; font-weight: 600; color: var(--mute); text-transform: uppercase; letter-spacing: 0.04em; margin: 4px 0 0; }
+  .fixpanel .link { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+  .fixpanel .link.warn { border-color: var(--warn); color: var(--warn); }
+  .fixpanel label { display: flex; gap: 10px; align-items: flex-start; }
+  .fixpanel label small { display: block; color: var(--mute); font-size: 12px; }
+  .fixpanel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .fixpanel li { padding: 6px 10px; border-radius: 8px; border-left: 3px solid var(--line); background: var(--panel); font-size: 12px; overflow-wrap: anywhere; }
+  .fixpanel li.use { border-left-color: var(--warn); }
+  .fixpanel li.left { border-left-color: var(--accent); }
+  .fixpanel li.kept { color: var(--mute); }
+  .fixpanel .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fixpanel .buttons button { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 6px 12px; color: var(--ink); font-size: 13px; }
+  .fixpanel .buttons button:hover:not(:disabled) { border-color: var(--accent); }
+  .fixpanel .buttons button:disabled { opacity: 0.45; }
+  .fixpanel .buttons button.danger { color: var(--bad); }
+  .fixpanel .buttons button.danger.armed { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+  .fixpanel pre { margin: 0; white-space: pre-wrap; font: 12px/1.45 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--mute); }
+  .fixpanel .none { color: var(--mute); }
+  .pill.ctl { display: none; }
+  .control .pill.ctl { display: inline-flex; }
+  @media (max-width: 760px) { .fixpanel.on { position: fixed; inset: auto 0 0 0; height: 60vh; width: auto; border-left: 0; border-top: 1px solid var(--line); z-index: 6; } }
   @media (max-width: 760px) { .feed.on { position: fixed; inset: auto 0 0 0; height: 55vh; width: auto; border-left: 0; border-top: 1px solid var(--line); z-index: 5; } }
 </style></head>
 <body>
@@ -133,6 +162,7 @@
     <button class="tool" id="reload">Reload</button>
     <button class="pill" id="control" aria-pressed="false">Control</button>
     <button class="pill" id="activity" aria-pressed="false" aria-controls="feed">Activity</button>
+    <button class="pill ctl" id="troubleshoot" aria-pressed="false" aria-controls="fixpanel" title="A device slow or stuck: what holds it, and the fixes">Troubleshoot</button>
     <span class="start" id="start"><select id="startPick" aria-label="A simulator or emulator to start"></select><button id="startGo">Start</button></span>
     <span class="state" id="state">looktap live</span>
   </div>
@@ -143,6 +173,11 @@
   <aside class="feed" id="feed" aria-label="Activity">
     <header><h2>Activity</h2><p>every looktap command, from any terminal, agent or this page</p></header>
     <ol id="feedList" aria-live="polite"><li class="none">Nothing yet. Commands show here as looktap runs them.</li></ol>
+  </aside>
+  <aside class="fixpanel" id="fixpanel" aria-label="Troubleshoot">
+    <header><h2>Troubleshoot</h2><p>the way to a device, everything holding it, and the fixes: looktap who, release --all and wifi, from here</p>
+      <select id="fixPick" aria-label="Device to troubleshoot"></select></header>
+    <div class="body" id="fixBody" aria-live="polite"><p class="none">Pick a device.</p></div>
   </aside>
 </div>
 <script>
@@ -169,7 +204,7 @@ const VIA = { cli: 'terminal or agent', mcp: 'MCP', live: 'this page' };
 function connect() {
   if (socket || !controlling) return;
   const ws = (socket = new WebSocket(`ws://${location.host}/control`));
-  ws.onmessage = (e) => { try { const m = JSON.parse(e.data); if (m.type === 'note') tiles.get(m.id)?.note(m.text, m.level); if (m.type === 'power') powerNote(m); } catch {} };
+  ws.onmessage = (e) => { try { const m = JSON.parse(e.data); if (m.type === 'note') tiles.get(m.id)?.note(m.text, m.level); if (m.type === 'power') powerNote(m); if (m.type === 'fixed') fixed(m); } catch {} };
   ws.onclose = () => { if (socket === ws) socket = null; if (controlling) setTimeout(connect, 1000); };
 }
 const send = (m) => socket?.readyState === 1 && socket.send(JSON.stringify(m));
@@ -183,7 +218,8 @@ function setControl(on) {
   b.title = mayControl ? '' : 'This page was started for watching only (looktap live --control lets it drive)';
   $('hint').hidden = !controlling;
   if (controlling) connect();
-  else { socket?.close(); socket = null; pick(null); }
+  else { socket?.close(); socket = null; pick(null); setFix(false); }
+  draw(); // a chip without a picture opens Troubleshoot only with Control
   if (fitted) fit();
 }
 function pick(id) {
@@ -268,6 +304,7 @@ function tile(d) {
       <button data-a="shot" title="Save the screen at full size">Screenshot</button>
       <button data-a="rec" aria-pressed="false" title="Record what this page shows, as a video file">Record</button>
       <button data-a="details" aria-pressed="false" aria-expanded="false">Details</button>
+      <button class="ctl" data-a="fix" title="What holds this device, and the fixes">Troubleshoot</button>
       ${can.has('rotate') ? '<button class="ctl" data-a="rotate">Rotate</button>' : ''}
       ${can.has('appearance') ? '<button class="ctl" data-a="dark">Dark</button><button class="ctl" data-a="light">Light</button>' : ''}
       ${can.has('textsize') ? `<select class="ctl" data-a="textsize" aria-label="Text size"><option value="">Text size</option>${SIZES.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>` : ''}
@@ -441,6 +478,7 @@ function tile(d) {
   const openBtn = btn('open'), input = form.querySelector('input');
   openBtn && (openBtn.onclick = () => { const on = !form.classList.contains('on'); form.classList.toggle('on', on); openBtn.setAttribute('aria-expanded', String(on)); if (on) input.focus(); });
   form.onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) action('open', input.value.trim()); };
+  btn('fix') && (btn('fix').onclick = () => setFix(true, d.id));
 
   // ── details: the device's health, the stream, the runner ──
   let detailsOpen = false, health = null, asked = 0;
@@ -622,6 +660,92 @@ $('activity').onclick = () => setFeed(!feedEl.classList.contains('on'));
 const events = new EventSource('/events');
 events.onmessage = (m) => { try { addActivity(JSON.parse(m.data)); } catch {} };
 
+// ── troubleshoot: the way to one device, what holds it, the fixes ────────
+const fixEl = $('fixpanel'), fixBody = $('fixBody'), fixPick = $('fixPick');
+let fixId = null, fixView = null, fixDone = null, fixBusy = false, armedForce = false, fixSeq = 0;
+const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function setFix(on, id) {
+  on = on && controlling;
+  fixEl.classList.toggle('on', on);
+  $('troubleshoot').setAttribute('aria-pressed', String(on));
+  if (on) {
+    fixPick.replaceChildren(...known.map((d) => Object.assign(document.createElement('option'), { value: d.id, textContent: `${d.name}${d.live ? '' : ' · no picture'}` })));
+    fixId = id || (known.some((d) => d.id === fixId) ? fixId : picked || known.find((d) => !d.live)?.id || known[0]?.id || null);
+    fixPick.value = fixId || '';
+    lookFix();
+  }
+  if (fitted) fit();
+}
+$('troubleshoot').onclick = () => setFix(!fixEl.classList.contains('on'));
+fixPick.onchange = () => { fixId = fixPick.value; fixDone = null; lookFix(); };
+async function lookFix() {
+  if (!fixId) return (fixBody.innerHTML = '<p class="none">No devices.</p>');
+  const seq = ++fixSeq, id = fixId;
+  fixView = null; armedForce = false;
+  drawFix('Looking… (a stuck link can take up to 20 s to answer)');
+  let v;
+  try {
+    const r = await fetch(`/fix/${encodeURIComponent(id)}`);
+    v = r.ok ? await r.json() : { error: await r.text() };
+  } catch { v = { error: "couldn't ask looktap live" }; }
+  if (seq !== fixSeq) return; // another device picked meanwhile
+  fixView = v;
+  drawFix();
+}
+function drawFix(waiting) {
+  const v = fixView, d = known.find((x) => x.id === fixId);
+  if (!v) return (fixBody.innerHTML = `<p class="none">${escHtml(waiting || 'Looking…')}</p>`);
+  if (v.error) return (fixBody.innerHTML = `<p class="none">${escHtml(v.error)}</p>`);
+  const group = (g, cls, title) => { const items = v.items.filter((i) => i.group === g); return items.length ? `<h3>${title}</h3><ul>${items.map((i) => `<li class="${cls}">${escHtml(i.text)}</li>`).join('')}</ul>` : ''; };
+  const w = v.wifi;
+  const runner = v.platform === 'iphone' ? 'runner session' : v.platform === 'simulator' ? 'simulator helper' : 'helper';
+  fixBody.innerHTML = `
+    <div><h3>The way to it</h3><div class="link${v.link?.warn ? ' warn' : ''}">${escHtml(v.link?.text || '?')}</div></div>
+    ${w ? `<div><h3>Wi-Fi</h3>
+      <label><input type="checkbox" data-f="wifi" ${w.on ? 'checked' : ''} ${w.supported ? '' : 'disabled'}><span>Wireless debugging<small>${w.supported ? 'On: looktap reaches the phone over Wi-Fi as well, and uses it while USB is slow or stalled. The cable can stay in.' : 'Needs Android 11 or later (looktap wifi --tcpip in a terminal instead).'}</small></span></label>
+      <label><input type="checkbox" data-f="keep" ${w.keep ? 'checked' : ''} ${w.supported ? '' : 'disabled'}><span>Keep it on<small>Back on after a restart and whenever the phone joins Wi-Fi, by the looktap runner app (installs or updates it: looktap wifi --always).</small></span></label></div>` : ''}
+    <div><h3>What holds it</h3>${v.items.length ? '' : '<p class="none">Nothing: no looktap command, left-over or other tool is holding it.</p>'}</div>
+    ${group('in use', 'use', 'In use (Stop everything stops these)')}${group('left over', 'left', 'Left over (Clear takes these)')}${group('kept', 'kept', 'Kept')}
+    <div class="buttons">
+      <button data-f="look">Look again</button>
+      <button data-f="restart" ${v.restart ? '' : 'disabled'} title="Stop looktap's ${runner}: the next command starts a fresh one">Restart looktap's ${runner}</button>
+      <button data-f="clear" ${v.clear ? '' : 'disabled'} title="looktap release --all: what nobody is using">Clear left-overs${v.clear ? ` (${v.clear})` : ''}</button>
+      <button class="danger" data-f="force" ${v.force ? '' : 'disabled'} title="looktap release --all --force: also what someone may be using (asks once more)">Stop everything${v.force ? ` (${v.force})` : ''}</button>
+    </div>
+    ${fixDone ? `<div><h3>Done</h3><pre>${escHtml(fixDone.join('\n'))}</pre></div>` : ''}
+    <p class="none">${d && !d.live ? `${escHtml(d.name)} has no picture: ${escHtml(d.why || '')}. ` : ''}Looked ${ago(v.at)}.</p>`;
+  for (const el of fixBody.querySelectorAll('[data-f]')) {
+    const f = el.dataset.f;
+    if (el.type === 'checkbox') el.onchange = () => fixSend(f, el.checked ? 'on' : 'off');
+    else el.onclick = () => {
+      if (f === 'look') return lookFix();
+      if (f === 'force' && !armedForce) {
+        armedForce = true;
+        el.classList.add('armed');
+        el.textContent = `Really stop ${v.force}? Click again`;
+        return setTimeout(() => { if (armedForce) { armedForce = false; drawFix(); } }, 5000);
+      }
+      fixSend(f);
+    };
+  }
+  for (const el of fixBody.querySelectorAll('button, input')) if (fixBusy) el.disabled = true;
+}
+function fixSend(name, value) {
+  if (!fixId || fixBusy) return;
+  fixBusy = true; armedForce = false;
+  drawFix();
+  send({ id: fixId, type: 'fix', name, ...(value && { value }) });
+  // The server answers within a minute; a socket that dropped meanwhile mustn't leave the buttons off for good.
+  setTimeout(() => { if (fixBusy) { fixBusy = false; drawFix(); } }, 70000);
+}
+/** A fix finished (from any page): what it did, then a fresh look. */
+function fixed(m) {
+  if (m.id !== fixId) return;
+  fixBusy = false;
+  fixDone = m.lines || [];
+  lookFix();
+}
+
 // ── starting and shutting down simulators and emulators ──────────────────
 let startable = [];
 const starting = new Map(); // id → what the state pill says while it starts or shuts down
@@ -688,10 +812,14 @@ function draw() {
     const b = document.createElement('button');
     b.className = `chip ${d.platform}`;
     b.textContent = d.name;
-    b.disabled = !d.live;
-    b.title = d.live ? '' : d.why;
+    // No picture (stuck, locked, starting): with Control, its chip opens Troubleshoot for it, which is when it's wanted.
+    b.disabled = !d.live && !controlling;
+    b.title = d.live ? '' : `${d.why}${controlling ? ' (click to troubleshoot)' : ''}`;
     b.setAttribute('aria-pressed', String(d.live && !hidden.has(d.id)));
-    b.onclick = () => { hidden.has(d.id) ? hidden.delete(d.id) : hidden.add(d.id); store.set('live.hidden', [...hidden]); draw(); };
+    b.onclick = () => {
+      if (!d.live) return setFix(true, d.id);
+      hidden.has(d.id) ? hidden.delete(d.id) : hidden.add(d.id); store.set('live.hidden', [...hidden]); draw();
+    };
     return b;
   }));
   const shown = known.filter((d) => d.live && !hidden.has(d.id));

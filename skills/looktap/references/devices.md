@@ -26,8 +26,8 @@ looktap runner remove
 looktap shutdown Pixel_9a
 # an Android phone on USB: connect it over Wi-Fi too, then the cable can come out (--tcpip: adb tcpip, any Android)
 looktap wifi
-# keep it on after restarts and on rejoining Wi-Fi: installs looktap's small Wi-Fi keeper app (ask the user first);
-# --off removes it and turns Wireless debugging off
+# keep it on after restarts and on rejoining Wi-Fi: the looktap runner app does it (installs or updates it: ask the
+# user first); --off stops that (the app stays) and turns Wireless debugging off
 looktap wifi --always
 looktap wifi --off
 # no cable: the code from Developer options → Wireless debugging → Pair device with pairing code
@@ -84,26 +84,36 @@ looktap key return
 Every adb call looktap makes has a timeout (15 s, `LOOKTAP_ADB_TIMEOUT` in seconds), and each device command first
 probes the way to the device (cached 10 s). A stuck link fails at once and names the layer that failed: the adb
 server on this computer, the USB link, the device, the app or looktap's helper. It's never reported as "not
-installed".
+installed". A slow link (a round trip over 3 s, up to the timeout + 5 s) is not stuck: looktap warns, and gives each
+adb call at least three round trips. A phone whose USB link is slow or stalled, but which is on Wi-Fi too
+(`looktap wifi -d <serial>`, the cable can stay in), is driven over Wi-Fi by itself, still under its USB serial.
 
 ```bash
 # the way to one Android device, layer by layer: the adb server (version, pid) and every adb process on this
 # computer, the device's state and round-trip time, its USB path (a warning when it goes through hubs), the
 # adb reverse rules, the lock screen, and whether --app is installed. Prints the recovery steps when one fails
 looktap doctor -d R83Y30R6V6M --app com.example.app
-# restart the adb server: lists who it will cut off first and asks; --yes doesn't ask. Puts adb reverse back after
-looktap doctor -d R83Y30R6V6M --fix
+# restart the adb server: lists who it will cut off first and asks; --yes doesn't ask. Puts adb reverse back after.
+# It doesn't restart when the server and the phone both answer (slowly or not): a restart can't speed up a cable
+looktap doctor -d R83Y30R6V6M --fix --yes
 # who is using the devices: looktap commands (and their log captures), and adb or idevicesyslog processes started
 # by anything else, with how long each has run
 looktap who
+# one device (Android, iPhone or simulator): everything holding it, with pid, age, who started it, in use or left
+# over: looktap, its runner session or helper, adb/simctl/devicectl calls, Appium, WebDriverAgent, Maestro, scrcpy,
+# iproxy, adb forwards and reverses, what runs on an Android phone, and the ways to an iPhone
 looktap who R83Y30R6V6M
 # clear a hold whose process died (one still running: --force, which asks first)
 looktap release R83Y30R6V6M
+# take the device over cleanly: clears every left-over and looktap's own way in, says what it did, keeps Metro's
+# reverse rule. What someone may be using (another agent mid-command, live, Appium…) is listed, not stopped:
+# --force stops it, after asking. Ask the user before --force: it can cut off another session
+looktap release R83Y30R6V6M --all
 ```
 
-If the phone is stuck, in this order: 1. `looktap doctor -d <serial> --fix` (restarts the adb server), 2. replug the
-USB cable straight into the computer, not a hub, 3. toggle USB debugging off and on, and accept the prompt again,
-4. reboot the phone. **Never `adb kill-server` or `pkill adb` yourself:** that cuts off every other session's log
+If the phone is stuck, in this order: 1. `looktap wifi -d <serial>` (looktap then drives it over Wi-Fi while USB is
+slow), 2. `looktap doctor -d <serial> --fix --yes` (restarts the adb server), 3. replug the USB cable straight into
+the computer, not a hub, 4. toggle USB debugging off and on, and accept the prompt again, 5. reboot the phone. **Never `adb kill-server` or `pkill adb` yourself:** that cuts off every other session's log
 capture without a word. `doctor --fix` names them first, warns looktap ones (their captures re-attach and record
 the gap), and puts the reverse rules back.
 
