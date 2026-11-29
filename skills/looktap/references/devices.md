@@ -21,7 +21,8 @@ looktap live
 looktap live --port 4480 --host 0.0.0.0 --control
 # Android, only when the user asks for it: the looktap runner app, a screen on the phone showing what you do there,
 # with Allow control (the person can pause you) and Show touches switches, and a Troubleshoot card for whoever holds
-# the phone (the link's round trip, Wireless debugging, Keep it on, restart looktap's helper, Developer options).
+# the phone (the link's round trip, Wireless debugging, Keep it on, Keep the screen on, restart looktap's helper,
+# Developer options). A real iPhone's runner app has the same card (link, Keep the screen on, Restart the runner).
 # It installs com.looktap.app, the same app `wifi --always` uses
 looktap runner install
 looktap runner remove

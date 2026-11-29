@@ -61,8 +61,8 @@ public final class MainActivity extends Activity {
     Switch allow, touches;
     TextView touchesNote;
     Button stop, restart, devOptions;
-    TextView link, linkNote, wifiNote, keepNote;
-    Switch wifi, keep;
+    TextView link, linkNote, wifiNote, keepNote, awakeNote;
+    Switch wifi, keep, awake;
     LinearLayout list;
     boolean updating;
     String shown = "";
@@ -311,6 +311,25 @@ public final class MainActivity extends Activity {
         keepNote = text("", 13, mute);
         keepNote.setPadding(0, dp(6), 0, dp(4));
         fix.addView(keepNote);
+        awake = new Switch(this);
+        awake.setText("Keep the screen on");
+        awake.setTextSize(16);
+        awake.setTextColor(ink);
+        awake.setPadding(0, dp(10), 0, 0);
+        awake.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (updating) return;
+                try {
+                    Awake.set(MainActivity.this, on);
+                } catch (RuntimeException e) {
+                    Toast.makeText(MainActivity.this, "Couldn't change it: run looktap runner install on the computer", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        fix.addView(awake, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        awakeNote = text("", 13, mute);
+        awakeNote.setPadding(0, dp(6), 0, dp(4));
+        fix.addView(awakeNote);
         restart = action("Restart looktap's helper", accent);
         restart.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -352,7 +371,7 @@ public final class MainActivity extends Activity {
         row(about, "Version", version, null);
 
         LinearLayout help = card(page, "If looktap can't reach this phone");
-        help.addView(text("In this order:\n1. Keep it unlocked while looktap works.\n2. Slow over USB? Turn on Wireless debugging above: looktap drives the phone over Wi-Fi while USB is slow or stalled.\n3. Restart looktap's helper above.\n4. Open Developer options, turn USB debugging off and on, and accept the computer's prompt.\n5. Plug the cable straight into the computer, not through a hub.\n6. On the computer, looktap doctor -d <this phone> says what is wrong.\n\nRemove this app with: looktap runner remove", 13, mute));
+        help.addView(text("In this order:\n1. Keep it unlocked while looktap works (Keep the screen on, above).\n2. Slow over USB? Turn on Wireless debugging above: looktap drives the phone over Wi-Fi while USB is slow or stalled.\n3. Restart looktap's helper above.\n4. Open Developer options, turn USB debugging off and on, and accept the computer's prompt.\n5. Plug the cable straight into the computer, not through a hub.\n6. On the computer, looktap doctor -d <this phone> says what is wrong.\n\nRemove this app with: looktap runner remove", 13, mute));
 
         setContentView(scroll);
     }
@@ -446,6 +465,11 @@ public final class MainActivity extends Activity {
         updating = true;
         wifi.setChecked(on);
         keep.setChecked(Receiver.keeping(this));
+        awake.setChecked(Awake.on(this));
+        awake.setEnabled(write);
+        awakeNote.setText(write
+                ? "So the phone doesn't lock while looktap works: plugged in (USB counts), the screen never turns off; unplugged, it turns off after 30 minutes. Off: back to the phone's own timeout. The same as Developer options → Stay awake."
+                : "Needs the setting looktap grants: run looktap runner install on the computer. Meanwhile: Developer options → Stay awake.");
         if (!newer) {
             wifi.setEnabled(false);
             keep.setEnabled(false);

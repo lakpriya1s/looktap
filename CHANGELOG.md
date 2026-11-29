@@ -33,6 +33,14 @@
   card has; `--off` switches it off and leaves the app. Installing the runner replaces the old `com.looktap.wifi`
   app, keeping Wireless debugging kept on. With the setting looktap grants at install, the runner switches Wireless
   debugging itself, helper or not. Only adb's shell can switch Keep from outside the app.
+- **The iPhone runner app has a Troubleshoot card too**: the link (USB, Wi-Fi or the CoreDevice tunnel, the last
+  command's round trip, the routes that didn't answer), Restart the runner, Open Developer settings, and the
+  `looktap who` / `release --all` commands for this phone when another UI test session holds it. A phone gets it with
+  its next looktap command (the runner is rebuilt when its source changes).
+- **Keep the screen on**, so a phone doesn't lock mid-command. Android (the runner app's card, and `looktap live`):
+  Stay awake while plugged in (USB counts), and a 30-minute timeout unplugged, the phone's own timeout restored when
+  it's switched off. iPhone (the runner's card): no auto-lock while the runner is in front, and a shortcut to Auto-Lock
+  for a test of another app (iOS lets no app keep the screen on behind another).
 - **`looktap live` has a Troubleshoot panel** (with Control) for a device that's slow or stuck, one without a picture
   too (click its name): the way to it, Wireless debugging and Keep it on for an Android phone, everything holding it,
   and Restart looktap's helper, Clear left-overs and Stop everything (after a second click). It works on a thread of

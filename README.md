@@ -326,7 +326,13 @@ actions and screen reads this session, when its build stops working and which te
 while it's off, looktap can still read the screen and take screenshots, but taps, typing, swipes, launches and
 links are refused with "paused on the iPhone", until someone turns it back on on the phone. **Stop the runner**
 ends it; the next looktap command starts it again. Its **Show touches** switch is greyed out: iOS lets no app draw
-over another (see [touches](#show-where-it-taps-touches)).
+over another (see [touches](#show-where-it-taps-touches)). Its **Troubleshoot** card shows the **Link** (how the Mac
+reached it: USB, Wi-Fi or the CoreDevice tunnel, the last command's round trip, marked slow over 3 s, and the routes
+tried first that didn't answer), **Keep the screen on** (no auto-lock while the runner is in front: iOS lets no app
+keep the screen on behind another, so for a test of another app, **Open Auto-Lock settings** and set it to Never),
+**Restart the runner** (a fresh test session; the next command starts it), **Open Developer settings** (Developer
+Mode, Enable UI Automation), and, since only one UI test session can drive an iPhone, the `looktap who` and
+`release --all` commands for this phone when another tool holds it.
 
 **On an Android phone** looktap needs no app, but the same screen is there if you want it:
 `looktap runner install` puts *looktap runner* (`com.looktap.app`, Android 10+) on the phone and opens it. Its
@@ -336,7 +342,9 @@ Its **Troubleshoot** card is for a phone looktap is slow to reach, or can't reac
 round trip looktap measured on its last command, marked slow over 3 s, and why when looktap moved it to Wi-Fi), a
 **Wireless debugging** switch (Android 11+: on, looktap drives the phone over Wi-Fi while USB is slow or stalled,
 with the cable still in), **Keep it on** (back on after a restart and whenever the phone joins Wi-Fi: the same as
-`looktap wifi --always`, which uses this app), **Restart looktap's helper** (a fresh connection to the screen) and **Open Developer
+`looktap wifi --always`, which uses this app), **Keep the screen on** (so the phone doesn't lock mid-command:
+plugged in, USB counts, the screen never turns off, as Developer options' Stay awake; unplugged, it turns off after
+30 minutes, and the phone's own timeout comes back when it's switched off), **Restart looktap's helper** (a fresh connection to the screen) and **Open Developer
 options** (to turn USB debugging off and on, which works even when the helper isn't running).
 It talks only to looktap's helper on the same phone, over the phone's own loopback, and the helper answers no other
 app. `looktap runner remove` takes it off.
@@ -757,7 +765,8 @@ click. If an agent is using it at that moment, the page says who and leaves it r
 **Troubleshoot** (top right, with Control on) is for a device that's slow or stuck. It works for a device with no
 picture too, the stuck one above all: with Control on, its name along the top opens it. It shows the way to the
 device (an Android phone's USB round trip and whether it's also on Wi-Fi; an iPhone's USB, Wi-Fi and CoreDevice
-tunnel), switches for **Wireless debugging** and **Keep it on** on an Android phone, and everything holding the
+tunnel), switches for **Wireless debugging**, **Keep it on** and **Keep the screen on** on an Android phone (an iPhone's last
+round trip to its runner instead), and everything holding the
 device, as [`looktap who <device>`](#when-a-device-is-slow-stuck-or-held) lists it: what's in use, what's left over,
 what stays. Then **Restart looktap's helper** (or an iPhone's runner session), **Clear left-overs** (`release
 --all`) and **Stop everything** (`release --all --force`, after a second click). Every fix shows in Activity. It

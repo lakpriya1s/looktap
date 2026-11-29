@@ -109,6 +109,7 @@ test('live: control messages are taken only in the shapes the page sends', () =>
   assert.deepEqual(controlMessage('{"id":"R83","type":"fix","name":"force"}'), { id: 'R83', type: 'fix', name: 'force' });
   assert.deepEqual(controlMessage('{"id":"R83","type":"fix","name":"wifi","value":"on"}'), { id: 'R83', type: 'fix', name: 'wifi', value: 'on' });
   assert.deepEqual(controlMessage('{"id":"R83","type":"fix","name":"keep","value":"off"}'), { id: 'R83', type: 'fix', name: 'keep', value: 'off' });
+  assert.deepEqual(controlMessage('{"id":"R83","type":"fix","name":"awake","value":"on"}'), { id: 'R83', type: 'fix', name: 'awake', value: 'on' });
   for (const bad of ['{"id":"R83","type":"fix","name":"shell"}', '{"id":"R83","type":"fix","name":"wifi","value":"maybe"}', '{"id":"R83","type":"fix","name":"clear","value":"x"}', '{"id":"R83","type":"fix","name":"toString"}'])
     assert.equal(controlMessage(bad), null, bad);
   for (const bad of [

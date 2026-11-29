@@ -704,6 +704,7 @@ function drawFix(waiting) {
     ${w ? `<div><h3>Wi-Fi</h3>
       <label><input type="checkbox" data-f="wifi" ${w.on ? 'checked' : ''} ${w.supported ? '' : 'disabled'}><span>Wireless debugging<small>${w.supported ? 'On: looktap reaches the phone over Wi-Fi as well, and uses it while USB is slow or stalled. The cable can stay in.' : 'Needs Android 11 or later (looktap wifi --tcpip in a terminal instead).'}</small></span></label>
       <label><input type="checkbox" data-f="keep" ${w.keep ? 'checked' : ''} ${w.supported ? '' : 'disabled'}><span>Keep it on<small>Back on after a restart and whenever the phone joins Wi-Fi, by the looktap runner app (installs or updates it: looktap wifi --always).</small></span></label></div>` : ''}
+    ${v.awake != null ? `<div><h3>Screen</h3><label><input type="checkbox" data-f="awake" ${v.awake ? 'checked' : ''}><span>Keep the screen on<small>While plugged in (USB counts), the screen never turns off, so the phone doesn't lock mid-command: Developer options' Stay awake.</small></span></label></div>` : ''}
     <div><h3>What holds it</h3>${v.items.length ? '' : '<p class="none">Nothing: no looktap command, left-over or other tool is holding it.</p>'}</div>
     ${group('in use', 'use', 'In use (Stop everything stops these)')}${group('left over', 'left', 'Left over (Clear takes these)')}${group('kept', 'kept', 'Kept')}
     <div class="buttons">

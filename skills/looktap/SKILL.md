@@ -268,7 +268,9 @@ here, `looktap skill <name>` prints it.
   ([references/devices.md](references/devices.md)).
 - **If a command says the device is locked** (Android phones too: `devices` shows `locked`, or `screen off`), ask the user to unlock it. Don't retry in a loop, and never enter a
   passcode unless they gave it to you for this device. `looktap devices` shows `locked` up front; in a long
-  sequence, `--wait-unlock 60` lets the user unlock it while the command waits.
+  sequence, `--wait-unlock 60` lets the user unlock it while the command waits. A phone that keeps locking on its
+  own: suggest the looktap runner app's **Keep the screen on** (Android: stays on while plugged in; iPhone: while the
+  runner is in front, else Auto-Lock: Never in Settings).
 - **If `hidekb` exits 2** (iOS search keyboards have no Done key), tap the screen's close or cancel control.
 - **Log lines can contain tokens or personal data.** Quote only the lines that matter.
 - **Keep coordinates out of what you write.** looktap prints `location set`, distances and redacted values instead of

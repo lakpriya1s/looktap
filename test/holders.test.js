@@ -248,6 +248,7 @@ test("looktap live's Troubleshoot panel: the way to the device, what holds it, a
   assert.match(v.link.text, /^USB: ok · \d+ ms$/);
   assert.equal(v.link.warn, false);
   assert.deepEqual(v.wifi, { supported: false, on: false, keep: false }); // the fake phone says no Android version
+  assert.equal(v.awake, false);
   assert.ok(v.items.some((i) => i.group === 'left over' && /^looktap's helper on the phone \(pid 6672/.test(i.text)));
   assert.ok(v.items.some((i) => i.group === 'in use' && /^Appium on the phone/.test(i.text)));
   assert.ok(v.items.some((i) => i.group === 'kept' && /^adb reverse tcp:8081 → tcp:8081 \(Metro\)/.test(i.text)));
@@ -259,6 +260,8 @@ test("looktap live's Troubleshoot panel: the way to the device, what holds it, a
   assert.ok(!calls().some((c) => /force-stop/.test(c)), 'Appium is not touched by a restart');
   assert.deepEqual(await fix('FAKE123', 'wifi', 'on'), ['Wireless debugging on: looktap reaches the phone over Wi-Fi as well (the phone may ask to allow this network)']);
   assert.ok(calls().includes('-s FAKE123 shell settings put global adb_wifi_enabled 1'));
+  assert.match((await fix('FAKE123', 'awake', 'on'))[0], /the screen stays on while the phone is plugged in/);
+  assert.ok(calls().includes('-s FAKE123 shell settings put global stay_on_while_plugged_in 7'));
   await assert.rejects(fix('FAKE123', 'shell'), /unknown fix/);
 });
 
