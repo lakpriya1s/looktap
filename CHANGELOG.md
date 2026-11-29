@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **A slow USB link to an Android phone is slow, not stuck.** The probe waits the adb timeout and 5 s more for the
   phone's answer (20 s by default, was 10 s), and on a slow link every adb call waits at least three round trips
