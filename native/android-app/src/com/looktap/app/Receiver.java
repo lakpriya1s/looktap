@@ -1,4 +1,4 @@
-package com.looktap.wifi;
+package com.looktap.app;
 
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
@@ -16,18 +16,22 @@ import android.provider.Settings;
 import android.util.Log;
 
 /**
- Keeps Wireless debugging on. Android switches it off when the phone restarts and when it leaves Wi-Fi; this turns
+ Keep Wireless debugging on: the runner app's Keep switch, or `looktap wifi --always`. (Until runner 2 this was an app
+ of its own, com.looktap.wifi.) Android switches it off when the phone restarts and when it leaves Wi-Fi; this turns
  it back on once the phone is on Wi-Fi again, even before the first unlock after a restart. It does nothing while USB
  debugging is off, and it leaves Wireless debugging off for the rest of a Wi-Fi connection on which someone turned it
  off, or declined Android's "Allow wireless debugging on this network?": it never nags.
 
- The receiver (boot, update, `looktap wifi --always`'s ARM) only schedules; Keeper does the work. Jobs:
+ Off unless switched on (the "keep" preference). Switched by `looktap wifi --always|--off` (the KEEP broadcast, which
+ only a sender holding WRITE_SECURE_SETTINGS may send: adb's shell, the system) or by the app's own switch.
+ The receiver (boot, update, KEEP) only schedules; Keeper does the work. Jobs:
  - CHANGED: whenever the setting changes (Wi-Fi lost, a person, Android itself); re-armed after each run.
  - WIFI: as soon as Wi-Fi is up (optionally after a delay, for a retry).
  - PERIODIC: every 15 minutes on Wi-Fi, persisted: a backstop that outlasts a restart even without a boot broadcast.
  */
 public class Receiver extends BroadcastReceiver {
     static final String TAG = "looktap-wifi";
+    static final String KEEP = "com.looktap.app.KEEP";
     static final String SETTING = "adb_wifi_enabled";
     static final int WIFI = 1, PERIODIC = 2, CHANGED = 3;
     /** Android turning it straight back off (Wi-Fi not settled yet, e.g. just after boot): try again, this often. */
@@ -36,8 +40,31 @@ public class Receiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context c, Intent intent) {
+        if (!keeping(c)) return; // boot or update with Keep off: nothing to do
         schedule(c);
         whenWifi(c, 0);
+    }
+
+    /** Is Keep on? */
+    static boolean keeping(Context c) {
+        return prefs(c).getBoolean("keep", false);
+    }
+
+    /** Keep on (the jobs armed, and a look now) or off (the jobs cancelled; Wireless debugging is left as it is). */
+    static void setKeep(Context c, boolean on) {
+        prefs(c).edit().putBoolean("keep", on).remove("seen").remove("retry").commit();
+        if (on) {
+            schedule(c);
+            whenWifi(c, 0);
+        } else {
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            for (int id : new int[] {WIFI, PERIODIC, CHANGED}) js.cancel(id);
+        }
+    }
+
+    /** May this app change Wireless debugging itself? (WRITE_SECURE_SETTINGS, granted over adb by looktap.) */
+    static boolean canWrite(Context c) {
+        return c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
     static SharedPreferences prefs(Context c) {
@@ -87,6 +114,7 @@ public class Receiver extends BroadcastReceiver {
     static void check(Context c) {
         ContentResolver cr = c.getContentResolver();
         try {
+            if (!keeping(c)) return; // switched off since the job was scheduled
             if (Settings.Global.getInt(cr, "adb_enabled", 0) != 1) return; // USB debugging off: the user's choice
             SharedPreferences p = prefs(c);
             // A restart numbers networks afresh: forget the connection seen before it.
@@ -118,7 +146,7 @@ public class Receiver extends BroadcastReceiver {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
-            // SecurityException: WRITE_SECURE_SETTINGS not granted (looktap wifi --always grants it)
+            // SecurityException: WRITE_SECURE_SETTINGS not granted (looktap wifi --always and runner install grant it)
             Log.w(TAG, "couldn't turn Wireless debugging on", e);
         }
     }

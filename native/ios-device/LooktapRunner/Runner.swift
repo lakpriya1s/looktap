@@ -91,6 +91,11 @@ final class Server {
       // Who is asking, for the panel: the Mac's name, and the way it came (USB or Wi-Fi).
       if let host = r["host"] as? String, !host.isEmpty { panel.mac = host }
       if let via = r["via"] as? String, !via.isEmpty { panel.via = via }
+      // For the Troubleshoot card: the route, the previous round trip, the routes that didn't answer, this phone's id.
+      if let route = r["route"] as? String, !route.isEmpty { panel.route = route }
+      if let rtt = r["rtt"] as? Int { panel.rtt = rtt }
+      panel.tried = r["tried"] as? [String] ?? []
+      if let udid = r["udid"] as? String, !udid.isEmpty { panel.udid = udid }
       var out: [String: Any] = ["ok": true, "version": version, "pid": getpid(), "input": "xcuitest", "allowed": panel.allowed, "touches": panel.touches]
       if let expires = panel.signed.expires { out["expires"] = ISO8601DateFormatter().string(from: expires) }
       return (out, nil)

@@ -2,12 +2,15 @@
 // same name, as the runner app on a real iPhone (native/ios-device, Panel.swift); here looktap's helper does the work.
 //
 // All it knows comes from looktap's helper on this phone (native/android, Companion.java), over 127.0.0.1:22089: the
-// helper pushes its state as a JSON line whenever it changes, and takes {"allowed": bool} and {"stop": true} back.
+// helper pushes its state as a JSON line whenever it changes, and takes {"allowed": bool}, {"touches": bool} and
+// {"stop": true} back, and for the Troubleshoot card {"restart": true} and {"wifi": bool} (Wireless debugging).
 // The helper answers only this app (it checks the connection's uid). Nothing else is read or sent anywhere.
 package com.looktap.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -15,6 +18,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -26,6 +30,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -55,7 +60,9 @@ public final class MainActivity extends Activity {
     View dot;
     Switch allow, touches;
     TextView touchesNote;
-    Button stop;
+    Button stop, restart, devOptions;
+    TextView link, linkNote, wifiNote, keepNote, awakeNote;
+    Switch wifi, keep, awake;
     LinearLayout list;
     boolean updating;
     String shown = "";
@@ -267,6 +274,93 @@ public final class MainActivity extends Activity {
         });
         control.addView(stop);
 
+        // When looktap is slow or can't reach the phone: what the computer measured, and what can be done from here.
+        LinearLayout fix = card(page, "Troubleshoot");
+        link = value();
+        row(fix, "Link", link, null);
+        linkNote = text("", 13, mute);
+        linkNote.setPadding(0, 0, 0, dp(4));
+        fix.addView(linkNote);
+        wifi = new Switch(this);
+        wifi.setText("Wireless debugging");
+        wifi.setTextSize(16);
+        wifi.setTextColor(ink);
+        wifi.setPadding(0, dp(10), 0, 0);
+        wifi.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (!updating) setWifi(on);
+            }
+        });
+        fix.addView(wifi, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wifiNote = text("", 13, mute);
+        wifiNote.setPadding(0, dp(6), 0, dp(4));
+        fix.addView(wifiNote);
+        keep = new Switch(this);
+        keep.setText("Keep it on");
+        keep.setTextSize(16);
+        keep.setTextColor(ink);
+        keep.setPadding(0, dp(10), 0, 0);
+        keep.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton b, final boolean on) {
+                if (updating) return;
+                // Off the main thread: switching on looks at Wi-Fi and may wait a moment for Android's answer.
+                new Thread(new Runnable() { public void run() { Receiver.setKeep(MainActivity.this, on); } }).start();
+            }
+        });
+        fix.addView(keep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        keepNote = text("", 13, mute);
+        keepNote.setPadding(0, dp(6), 0, dp(4));
+        fix.addView(keepNote);
+        awake = new Switch(this);
+        awake.setText("Keep the screen on");
+        awake.setTextSize(16);
+        awake.setTextColor(ink);
+        awake.setPadding(0, dp(10), 0, 0);
+        awake.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (updating) return;
+                try {
+                    Awake.set(MainActivity.this, on);
+                } catch (RuntimeException e) {
+                    Toast.makeText(MainActivity.this, "Couldn't change it: run looktap runner install on the computer", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        fix.addView(awake, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        awakeNote = text("", 13, mute);
+        awakeNote.setPadding(0, dp(6), 0, dp(4));
+        fix.addView(awakeNote);
+        restart = action("Restart looktap's helper", accent);
+        restart.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Restart looktap's helper?")
+                        .setMessage("It starts again in a second or two, with a fresh connection to the screen. A looktap command running right now fails; the next one connects as usual.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Restart", new android.content.DialogInterface.OnClickListener() {
+                            public void onClick(android.content.DialogInterface d, int w) {
+                                try {
+                                    send(new JSONObject().put("restart", true));
+                                    Toast.makeText(MainActivity.this, "Restarting looktap's helper…", Toast.LENGTH_SHORT).show();
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        })
+                        .show();
+            }
+        });
+        fix.addView(restart);
+        devOptions = action("Open Developer options", accent);
+        devOptions.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openDeveloperOptions();
+            }
+        });
+        fix.addView(devOptions);
+        TextView devNote = text("To turn USB debugging off and on (then accept the computer's prompt again), or Wireless debugging by hand. Works even when looktap's helper isn't running.", 13, mute);
+        devNote.setPadding(0, 0, 0, dp(4));
+        fix.addView(devNote);
+
         LinearLayout recent = card(page, "Recent actions");
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -277,9 +371,123 @@ public final class MainActivity extends Activity {
         row(about, "Version", version, null);
 
         LinearLayout help = card(page, "If looktap can't reach this phone");
-        help.addView(text("• Keep it unlocked while looktap works.\n• Keep USB debugging (or Wireless debugging) on, and accept the computer's prompt.\n• Run looktap doctor on the computer: it says what is wrong.\n• Remove this app with: looktap runner remove", 13, mute));
+        help.addView(text("In this order:\n1. Keep it unlocked while looktap works (Keep the screen on, above).\n2. Slow over USB? Turn on Wireless debugging above: looktap drives the phone over Wi-Fi while USB is slow or stalled.\n3. Restart looktap's helper above.\n4. Open Developer options, turn USB debugging off and on, and accept the computer's prompt.\n5. Plug the cable straight into the computer, not through a hub.\n6. On the computer, looktap doctor -d <this phone> says what is wrong.\n\nRemove this app with: looktap runner remove", 13, mute));
 
         setContentView(scroll);
+    }
+
+    Button action(String label, int color) {
+        Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(color);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setPadding(0, 0, 0, 0);
+        return b;
+    }
+
+    /** Wireless debugging on or off: by this app itself when looktap granted it the setting, else through the helper. */
+    void setWifi(boolean on) {
+        if (Receiver.canWrite(this)) {
+            try {
+                Settings.Global.putInt(getContentResolver(), Receiver.SETTING, on ? 1 : 0);
+                return;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        try {
+            send(new JSONObject().put("wifi", on));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Is Wireless debugging on? Any app may read the setting. */
+    boolean wifiOn() {
+        return Settings.Global.getInt(getContentResolver(), Receiver.SETTING, 0) == 1;
+    }
+
+    /** Developer options (USB debugging, Wireless debugging), or Settings when this phone won't open it directly. */
+    void openDeveloperOptions() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
+    /** A round trip as the Troubleshoot card says it: "40 ms", "9.6 s". */
+    static String trip(long ms) {
+        return ms < 1000 ? ms + " ms" : String.format(java.util.Locale.ROOT, "%.1f s", ms / 1000.0);
+    }
+
+    /** The Troubleshoot card from the helper's state (null: the helper isn't reachable). */
+    void drawFix(JSONObject st) {
+        if (st == null) {
+            link.setText("—");
+            link.setTextColor(mute);
+            linkNote.setText("looktap's helper isn't running: it starts with the next looktap command on this phone. If commands can't reach the phone, open Developer options below.");
+            restart.setEnabled(false);
+            restart.setAlpha(0.4f);
+            drawWifi(null);
+            return;
+        }
+        restart.setEnabled(true);
+        restart.setAlpha(1f);
+        JSONObject l = st.optJSONObject("link");
+        long rtt = l == null ? -1 : l.optLong("rtt", -1), usb = l == null ? -1 : l.optLong("usbLatency", -1);
+        String usbState = l == null ? "" : l.optString("usbState"), via = st.optString("via");
+        if (!usbState.isEmpty()) {
+            // Driven over Wi-Fi because USB wasn't good enough: say both.
+            link.setText("Wi-Fi · " + trip(rtt));
+            link.setTextColor(warn);
+            linkNote.setText("USB " + (usbState.equals("slow") ? "is slow (" + trip(usb) + " a round trip)" : "didn't answer") + ", so looktap uses Wi-Fi. A hub or a worn cable is the usual cause.");
+        } else if (rtt < 0) {
+            link.setText(via.isEmpty() ? "not measured yet" : via);
+            link.setTextColor(mute);
+            linkNote.setText("The round trip shows after the next looktap command.");
+        } else {
+            boolean slow = rtt > 3000;
+            link.setText((via.isEmpty() ? "" : via + " · ") + trip(rtt) + (slow ? " · slow" : ""));
+            link.setTextColor(slow ? warn : accent);
+            linkNote.setText(slow ? (via.equals("Wi-Fi") ? "Slow even over Wi-Fi: move closer to the router, or use a cable straight into the computer." : "Every command will crawl. Turn on Wireless debugging below: looktap then uses Wi-Fi instead.") : "The round trip looktap measured for this phone's last command.");
+        }
+        drawWifi(st.optJSONObject("wifi"));
+    }
+
+    /**
+     Wireless debugging and Keep. With the setting granted (looktap runner install, looktap wifi --always) this app
+     switches it itself, helper or not; else through the helper (`w`: its view, null when it isn't running).
+     */
+    void drawWifi(JSONObject w) {
+        boolean newer = android.os.Build.VERSION.SDK_INT >= 30, write = Receiver.canWrite(this), on = newer && wifiOn();
+        String address = w == null ? "" : w.optString("address");
+        boolean prev = updating;
+        updating = true;
+        wifi.setChecked(on);
+        keep.setChecked(Receiver.keeping(this));
+        awake.setChecked(Awake.on(this));
+        awake.setEnabled(write);
+        awakeNote.setText(write
+                ? "So the phone doesn't lock while looktap works: plugged in (USB counts), the screen never turns off; unplugged, it turns off after 30 minutes. Off: back to the phone's own timeout. The same as Developer options → Stay awake."
+                : "Needs the setting looktap grants: run looktap runner install on the computer. Meanwhile: Developer options → Stay awake.");
+        if (!newer) {
+            wifi.setEnabled(false);
+            keep.setEnabled(false);
+            wifiNote.setText("Needs Android 11 or later. On the computer, looktap wifi --tcpip connects it over Wi-Fi instead.");
+            keepNote.setText("");
+        } else {
+            wifi.setEnabled(write || w != null);
+            wifiNote.setText(on
+                    ? "On" + (address.isEmpty() ? "" : " at " + address) + ": looktap can reach this phone over Wi-Fi as well, and uses it while USB is slow or stalled. The cable can stay in."
+                    : write || w != null
+                            ? "Off. Turn it on when USB is slow: looktap on the computer then drives this phone over Wi-Fi (the same network as the computer). The phone may ask to allow it on this network."
+                            : "Off. This switch works once looktap's helper runs (the next looktap command), or after looktap runner install on the computer. Meanwhile: Developer options → Wireless debugging.");
+            keep.setEnabled(write);
+            keepNote.setText(write
+                    ? "Android turns Wireless debugging off when the phone restarts or leaves Wi-Fi. On: this app turns it back on, once per Wi-Fi connection (turned off by hand, it stays off until the next one). The same as looktap wifi --always."
+                    : "Needs the setting looktap grants: run looktap runner install (or looktap wifi --always) on the computer.");
+        }
+        updating = prev;
     }
 
     TextView value() {
@@ -348,6 +556,7 @@ public final class MainActivity extends Activity {
             stop.setAlpha(0.4f);
             controlNote.setText("The switch works while looktap's helper runs: it starts with the next looktap command on this phone.");
             drawList(new JSONArray(), System.currentTimeMillis());
+            drawFix(null);
             updating = false;
             return;
         }
@@ -375,6 +584,7 @@ public final class MainActivity extends Activity {
         stop.setAlpha(1f);
         controlNote.setText("Off: looktap can still see the screen, but can't tap, type, swipe or open apps until you turn it back on.");
         drawList(recent == null ? new JSONArray() : recent, now);
+        drawFix(state);
         updating = false;
     }
 

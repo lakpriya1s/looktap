@@ -6,7 +6,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 
 import { Android, RECORD_LIMIT_S, adbDevices, overWifi, wifiTwin } from '../lib/android.js';
-import { KEEPER, connect, hasKeeper, installKeeper, pair, removeKeeper, wifi } from '../lib/wifi.js';
+import { connect, hasKeeper, installKeeper, pair, removeKeeper, wifi } from '../lib/wifi.js';
 import { Ios, bootedSimulators } from '../lib/ios.js';
 import { IosDevice, lastTeam, physicalDevices } from '../lib/iosdevice.js';
 import { clock, grepper, setMark, sinceOf, startOf, tail, whichApp } from '../lib/logs.js';
@@ -18,7 +18,7 @@ import { boot, shutdown } from '../lib/boot.js';
 import { decodePng, encodePng, resizePng } from '../lib/png.js';
 import { drawPointer } from '../lib/touches.js';
 import { record as recordActivity, summary as activitySummary } from '../lib/activity.js';
-import { COMPANION, hasCompanion, installCompanion, removeCompanion } from '../lib/companion.js';
+import { COMPANION, hasCompanion, installCompanion, keeping, removeCompanion } from '../lib/companion.js';
 import { isLoopback, lanAddress, serveLive } from '../lib/live.js';
 import { formatDevice, inventory, lastDevice, rememberDevice } from '../lib/devices.js';
 import { ORIENTATIONS, coordinates, foldPosition, pushPayload, rotation, textSize } from '../lib/conditions.js';
@@ -29,7 +29,8 @@ import { flowFiles, flowName, junit } from '../lib/testing.js';
 import { clockTime, distance, gpxPlan, metres, parseGpx, planSummary, point, scrubCoords, straightPlan } from '../lib/geo.js';
 import { formatPrefs, redactList } from '../lib/prefs.js';
 import { BusyError, acquire, kindOf, leases } from '../lib/lease.js';
-import { RECOVERY, adbRows, didYouMean, rememberReverses, release, restartAdb, whoLines } from '../lib/upkeep.js';
+import { RECOVERY, adbRows, confirm, didYouMean, rememberReverses, release, restartAdb, whoLines } from '../lib/upkeep.js';
+import { releaseAll } from '../lib/holders.js';
 import { metroUp } from '../lib/android.js';
 import { etimeSecs } from '../lib/health.js';
 import { ADB, HOME, LockedError, NotFound, StuckError, UsageError, has, loadConfig, pickMatch, readJson, run, shotPath, sleep, splitScript, waitFor as retry, writeJson } from '../lib/util.js';
@@ -66,8 +67,8 @@ setup & info
   wifi [--tcpip|--always|--off]   Android phone on USB: connect it over Wi-Fi too, so the cable can come out
                                   (-d still takes its USB serial). Turns on Wireless debugging (Android 11+),
                                   else adb tcpip 5555 (--tcpip: always). Both go off when the phone restarts.
-                                  --always (Android 11+, once): installs looktap's small Wi-Fi keeper app, which
-                                  turns it back on after restarts and on joining Wi-Fi. --off: removes it
+                                  --always (Android 11+, once): the looktap runner app (installed or updated) keeps
+                                  it on: back on after restarts and on joining Wi-Fi. --off: stops that (the app stays)
   pair <code> [host:port]         Android, no cable: pair over Wi-Fi with the code on the phone (Developer
                                   options → Wireless debugging → Pair device with pairing code), then connect
   connect <host[:port]>           Android, no cable and no code: connect to the address a device's debugging screen
@@ -81,8 +82,16 @@ setup & info
                                   --fix: restart the adb server (lists who it cuts off and asks first; --yes doesn't),
                                   then put the adb reverse rules back
   who [device]                    who is using the devices: looktap commands and their log captures (exclusive or
-                                  shared, owner, age, heartbeat), and adb/idevicesyslog processes started elsewhere
+                                  shared, owner, age, heartbeat), and adb/idevicesyslog processes started elsewhere.
+                                  With a device: everything holding it, each with pid, age, who started it and
+                                  whether it's alive or left over: looktap (live, mcp, commands), adb clients, other
+                                  tools (scrcpy, Appium, Maestro), adb forwards and reverses, and on the phone
+                                  looktap's helper and other automation, over its USB and Wi-Fi ids
   release <device> [--force]      clear holds whose process is gone or silent for 30 s (--force: live ones, asks)
+          <device> --all          clear everything left holding it, so the next command starts clean: dead holds,
+                                  left-over adb clients, looktap's forwards and helper. Says each thing it did;
+                                  keeps adb reverse (Metro). What is in use (a looktap command mid-run, live
+                                  streaming it, any other tool) is listed, and stopped only with --force (asks; --yes)
   reverse <port>[:<port>] | --list | remove <port>|all
                                   Android: the device's localhost:<port> reaches this computer's port (adb reverse)
   metro [port]                    Metro answering here, the reverse rule (added if missing), the device reaching it
@@ -379,6 +388,8 @@ async function drive(d, cmd, args, opts) {
   const lease = cmd === 'capabilities' ? null : await acquire(device, { kind, command: [cmd, ...args, ...[...opts.flags].map((f) => `--${f}`)].join(' ').slice(0, 120), wait });
   try {
     if (d.health && cmd !== 'capabilities') d.health();
+    // A slow link: one adb call can block this process (and its lease's heartbeat) for up to 2 minutes.
+    if (d.latency) lease?.quiet?.(130e3);
     return await dispatch(d, cmd, args, opts);
   } finally {
     lease?.release();
@@ -568,8 +579,30 @@ async function doctor(opts) {
     d?.close?.();
   }
   if (!android) return;
-  if (failed) console.log(`\nIf the phone is stuck, in this order:\n${RECOVERY.map((r, i) => `  ${i + 1}. ${r.replace('<serial>', opts.device)}`).join('\n')}`);
-  if (opts.flags.has('fix')) for (const line of await restartAdb({ yes: opts.flags.has('yes'), say: (m) => console.log(m) })) console.log(line);
+  if (opts.flags.has('fix')) {
+    // Said first, not after the list of steps. A restart only helps a stuck server or a stalled link: when the server
+    // and the phone both answer (slowly or not), it changes nothing, and it cuts off everyone else using adb.
+    const state = d?.probed?.state;
+    const wifi = d?.wifiProbe;
+    console.log('');
+    if (state === 'ok') console.log('--fix: adb not restarted: the adb server and the phone both answer, so a restart would change nothing (to restart it anyway: adb kill-server)');
+    else if (state === 'slow') console.log(`--fix: adb not restarted: the adb server answers and so does the phone, slowly (a round trip ${(d.probed.latency / 1000).toFixed(1)} s). A restart doesn't make a USB link faster: ${wifi ? `looktap drives it over Wi-Fi (${wifi.id}) while USB is slow` : `looktap wifi -d ${opts.device} moves it to Wi-Fi`}, or plug it straight into the computer (to restart adb anyway: adb kill-server)`);
+    else if (state === 'unresponsive' && wifi) console.log(`--fix: adb not restarted: the phone answers over Wi-Fi (${wifi.id}), and looktap drives it that way while USB is stalled. To restart adb anyway: adb kill-server`);
+    else if (!opts.flags.has('yes') && !process.stdin.isTTY) console.log('--fix: adb not restarted: this shell cannot ask first. Pass --yes to restart it without asking (it lists who is using adb first)');
+    else for (const line of await restartAdb({ yes: opts.flags.has('yes'), say: (m) => console.log(m) })) console.log(line);
+  }
+  // A warning (a hub on the way) on a phone that answers well is not a stuck phone: no recovery steps for that.
+  if (failed && d?.probed?.state !== 'ok') console.log(`\nIf the phone is still stuck, in this order:\n${RECOVERY.map((r, i) => `  ${i + 1}. ${r.replace('<serial>', opts.device)}`).join('\n')}`);
+}
+
+/**
+ `release <device>`: clear dead holds (--force: live ones too). `--all`: everything holding the device, so the next
+ command starts clean (lib/holders.js): left-overs go, what is in use is listed and stopped only with --force.
+ */
+async function releaseCommand(device, opts) {
+  const force = opts.flags.has('force'), yes = opts.flags.has('yes');
+  if (!opts.flags.has('all')) return [await release(device, { force, yes })];
+  return releaseAll(device, { force, yes, confirm, say: (m) => console.error(`looktap: ${m}`) });
 }
 
 async function burst(driver, dir, seconds) {
@@ -625,7 +658,7 @@ async function main() {
   }
   if (cmd === 'shutdown') return console.log(shutDown(await shutdown(args.join(' ') || opts.device || null, { platform: opts.platform })));
   if (cmd === 'who') return console.log(whoLines(args[0] || opts.device || null).join('\n'));
-  if (cmd === 'release') return console.log(await release(args[0] || opts.device, { force: opts.flags.has('force'), yes: opts.flags.has('yes') }));
+  if (cmd === 'release') return console.log((await releaseCommand(args[0] || opts.device, opts)).join('\n'));
   if (cmd === 'live') return live(opts);
   knownCommand(cmd);
 
@@ -647,7 +680,7 @@ async function main() {
   }
 }
 
-const deviceId = (d) => d.udid || d.serial;
+const deviceId = (d) => d.udid || d.knownAs || d.serial;
 
 /**
  Run a device command and note it in the activity log (lib/activity.js), which `looktap live` shows, and on an
@@ -684,14 +717,15 @@ async function runnerCommand(d, args) {
     // off), and the app itself on the screen, for them.
     await d.showTouches('on').catch(() => d.helper());
     d.adb(['shell', 'am', 'start', '-n', `${COMPANION}/.MainActivity`], { allowFail: true });
-    console.log(`installed looktap runner (${COMPANION}) on ${id}, from ${apk}, and opened it: it shows what looktap does on the phone, with a switch to pause it. looktap runner remove takes it off`);
+    console.log(`installed looktap runner (${COMPANION}) on ${id}, from ${apk}, and opened it: it shows what looktap does on the phone, with a switch to pause it, and a Troubleshoot card (Wireless debugging, and Keep it on: the same as looktap wifi --always). looktap runner remove takes it off`);
     return;
   }
   if (args[0] === 'remove') {
+    const kept = keeping(id);
     const had = removeCompanion(id);
     // A helper paused from the app would stay paused with nothing left to unpause it: it starts again unpaused.
     await (await d.helper())?.call('stop').catch(() => {});
-    return console.log(had ? `removed looktap runner from ${id}` : `looktap runner isn't on ${id}`);
+    return console.log(had ? `removed looktap runner from ${id}${kept ? ': it no longer keeps Wireless debugging on (looktap wifi --always puts it back)' : ''}` : `looktap runner isn't on ${id}`);
   }
   if (args[0]) throw new UsageError('usage: looktap runner [install|remove]');
   if (!hasCompanion(id)) return console.log(`not installed on ${id}. looktap runner install puts it on: a screen showing what looktap does on the phone, with a switch to pause it`);
@@ -704,21 +738,21 @@ async function runnerCommand(d, args) {
   console.log(`installed on ${id}${paused ? ': paused (Allow control is off on the phone)' : ''}`);
 }
 
-const ALWAYS_HINT = 'The phone turns Wireless debugging off when it restarts: looktap wifi --always keeps it on (installs looktap\'s small Wi-Fi keeper app; looktap wifi --off removes it)';
+const ALWAYS_HINT = 'The phone turns Wireless debugging off when it restarts: looktap wifi --always keeps it on (the looktap runner app does it; looktap wifi --off stops it)';
 
-/** `wifi`: connect an Android phone over Wi-Fi; --always installs the keeper first, --off removes it. */
+/** `wifi`: connect an Android phone over Wi-Fi; --always switches the runner app's Keep on first, --off off. */
 async function wifiCommand(opts) {
   const say = (m) => console.error(`looktap: ${m}`);
   const device = opts.device || null;
   if (opts.flags.has('always') && opts.flags.has('off')) throw new UsageError('wifi takes --always or --off, not both');
   if (opts.flags.has('off')) {
     const r = removeKeeper(device);
-    return console.log(`${r.removed ? `removed looktap's Wi-Fi keeper (${KEEPER}) from ${r.id}; ` : ''}Wireless debugging off — looktap wifi turns it on again until the next restart`);
+    return console.log(`looktap runner no longer keeps Wireless debugging on${r.removed ? `, and the old Wi-Fi keeper app is off ${r.id}` : ''}; Wireless debugging off — looktap wifi turns it on again until the next restart`);
   }
   let kept = null;
   if (opts.flags.has('always')) {
     kept = await installKeeper(device, { say });
-    console.log(`installed looktap's Wi-Fi keeper (${KEEPER}) on ${kept}: the phone turns Wireless debugging back on by itself after a restart and whenever it joins Wi-Fi (a network not yet "always allowed" asks first). looktap wifi --off removes it`);
+    console.log(`looktap runner (${COMPANION}) keeps Wireless debugging on, on ${kept}: back on by itself after a restart and whenever the phone joins Wi-Fi (a network not yet "always allowed" asks first). Its Troubleshoot card has the switch; looktap wifi --off turns it off`);
     // Already on Wi-Fi only (after pair): nothing more to connect.
     if (overWifi(kept)) return;
   }
@@ -2172,7 +2206,7 @@ async function mcp(outer) {
       else if (['mcp', 'skill'].includes(cmd)) throw new UsageError(`${cmd} isn't available over MCP`);
       else if (cmd === 'live') throw new UsageError('live runs until it is stopped, so it needs a terminal of its own: ask the user to run looktap live there');
       else if (cmd === 'who') capture(whoLines(args[0] || opts.device || where.device || null).join('\n'));
-      else if (cmd === 'release') capture(await release(args[0] || opts.device || where.device, { force: opts.flags.has('force'), yes: opts.flags.has('yes') }));
+      else if (cmd === 'release') capture((await releaseCommand(args[0] || opts.device || where.device, opts)).join('\n'));
       else {
         knownCommand(cmd);
         const d = driverFor({ platform: opts.platform || where.platform, device: opts.device || where.device });

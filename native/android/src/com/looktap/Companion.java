@@ -3,7 +3,9 @@
 //
 // The app connects to the helper on 127.0.0.1:22089. Only the companion app is answered: the connection's uid is
 // looked up in /proc/net/tcp(6) and must be the app's. The helper pushes its state (one JSON line) whenever it
-// changes; the app sends {"allowed": bool} from its switch, or {"stop": true}.
+// changes; the app sends {"allowed": bool} from its switch, {"touches": bool}, {"stop": true}, and for its
+// Troubleshoot card {"restart": true} (the helper starts itself again) and {"wifi": bool} (Wireless debugging on or
+// off: the helper runs as adb's shell user, which may change that setting; the app can't).
 //
 // Paused is kept in /data/local/tmp/looktap-paused too, so a helper that restarts (a looktap upgrade) is still paused.
 package com.looktap;
@@ -40,6 +42,12 @@ final class Companion {
     static final long started = System.currentTimeMillis();
     static String mac = "", via = "";
     static long lastContact = 0;
+    /**
+     The way in, as the Mac last measured it (hello's rtt, in ms; -1: not said), and when the Mac is driving this phone
+     over Wi-Fi because USB was slow or stalled: what USB did ("slow" or "unresponsive") and its round trip.
+     */
+    static long rtt = -1, usbLatency = -1;
+    static String usbState = "";
     static int clients = 0, actions = 0, reads = 0;
     static final LinkedList<JSONObject> recent = new LinkedList<>();
     static final List<OutputStream> apps = new ArrayList<>();
@@ -70,6 +78,10 @@ final class Companion {
         String h = req.optString("host"), v = req.optString("via");
         if (!h.isEmpty()) mac = h;
         if (!v.isEmpty()) via = v;
+        if (req.has("rtt")) rtt = req.optLong("rtt", -1);
+        JSONObject usb = req.optJSONObject("usb");
+        usbState = usb == null ? "" : usb.optString("state");
+        usbLatency = usb == null ? -1 : usb.optLong("latency", -1);
         lastContact = System.currentTimeMillis();
         push();
     }
@@ -96,9 +108,84 @@ final class Companion {
     static synchronized JSONObject state() throws Exception {
         JSONArray list = new JSONArray();
         for (JSONObject e : recent) list.put(e);
+        JSONObject link = new JSONObject().put("rtt", rtt).put("usbState", usbState).put("usbLatency", usbLatency);
         return new JSONObject().put("version", Server.version).put("started", started).put("allowed", allowed).put("mac", mac).put("via", via)
                 .put("connected", clients > 0).put("lastContact", lastContact).put("actions", actions).put("reads", reads).put("recent", list)
-                .put("touches", touches == null ? JSONObject.NULL : touches).put("now", System.currentTimeMillis());
+                .put("touches", touches == null ? JSONObject.NULL : touches).put("link", link).put("wifi", wifi()).put("now", System.currentTimeMillis());
+    }
+
+    // ── Troubleshoot: Wireless debugging, and starting the helper again ──
+
+    static JSONObject wifiState;
+    static long wifiAt;
+
+    /**
+     Wireless debugging (Android 11+): { supported, on, address }, where address is this phone's Wi-Fi address and the
+     port adb listens on there. Read at most every 3 s: it costs a few shell commands, and state() runs on every note.
+     */
+    static synchronized JSONObject wifi() throws Exception {
+        if (wifiState != null && System.currentTimeMillis() - wifiAt < 3000) return wifiState;
+        boolean supported = android.os.Build.VERSION.SDK_INT >= 30;
+        boolean on = supported && "1".equals(sh("settings get global adb_wifi_enabled").trim());
+        String ip = sh("ip -f inet addr show wlan0").replaceAll("(?s).*?inet (\\d+\\.\\d+\\.\\d+\\.\\d+).*", "$1").trim();
+        if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) ip = "";
+        String port = sh("getprop service.adb.tls.port").trim();
+        String address = ip.isEmpty() ? "" : on && port.matches("\\d+") && !port.equals("0") ? ip + ":" + port : ip;
+        wifiState = new JSONObject().put("supported", supported).put("on", on).put("address", address);
+        wifiAt = System.currentTimeMillis();
+        return wifiState;
+    }
+
+    /** Wireless debugging on or off. adb on the computer connects by itself to a phone it already trusts (over USB). */
+    static void setWifi(boolean on) {
+        sh("settings put global adb_wifi_enabled " + (on ? 1 : 0));
+        synchronized (Companion.class) {
+            wifiState = null;
+        }
+        push();
+        // The phone takes a moment to listen (and may ask "Allow wireless debugging on this network?"): look again.
+        for (int i = 0; i < 4; i++) {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            synchronized (Companion.class) {
+                wifiState = null;
+            }
+            push();
+        }
+    }
+
+    /**
+     Start the helper again: a fresh UiAutomation connection and companion port, for a helper that misbehaves. A new
+     one is started from the shell, detached, a second after this one has exited and let go of its sockets; looktap's
+     port forward reaches it as before.
+     */
+    static void restart() {
+        String jar = System.getProperty("java.class.path", "/data/local/tmp/looktap-server.jar");
+        String start = "sleep 1; CLASSPATH=" + jar + " app_process / com.looktap.Server " + Server.version + " >/dev/null 2>&1";
+        try {
+            Runtime.getRuntime().exec(new String[] {"sh", "-c", "nohup sh -c '" + start + "' >/dev/null 2>&1 &"}).waitFor();
+        } catch (Exception e) {
+            return; // couldn't start the next one: this one stays
+        }
+        Server.Pointer.lift();
+        System.exit(0);
+    }
+
+    /** A shell command's output ("" when it fails). The helper is adb's shell user: settings and getprop work. */
+    static String sh(String cmd) {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[] {"sh", "-c", cmd});
+            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder b = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) b.append(line).append('\n');
+            p.waitFor();
+            return b.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** The state to every app connected. One that can't take it is dropped. */
@@ -188,6 +275,11 @@ final class Companion {
                 if (m.optBoolean("stop")) {
                     Server.Pointer.lift();
                     System.exit(0);
+                }
+                if (m.optBoolean("restart")) restart();
+                if (m.has("wifi")) {
+                    final boolean on = m.getBoolean("wifi");
+                    new Thread(new Runnable() { public void run() { setWifi(on); } }).start();
                 }
             }
         } catch (Throwable ignored) {

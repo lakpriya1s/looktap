@@ -52,6 +52,10 @@ func describe(_ op: String, _ r: [String: Any]) -> String {
   }
 }
 
+private extension String {
+  var nonEmpty: String? { isEmpty ? nil : self }
+}
+
 final class Panel {
   static let shared = Panel()
 
@@ -61,6 +65,15 @@ final class Panel {
   /** Who connected last (sent with hello): the Mac's name, and USB or Wi-Fi. */
   var mac: String?
   var via: String?
+  /**
+   The way in, as the Mac sends it with hello: the route (USB through usbmuxd, the CoreDevice tunnel, Wi-Fi), the round
+   trip the Mac measured for its previous command (ms), the routes it tried first that didn't answer, and this
+   phone's id (the Mac's commands name it; an app can't read it).
+   */
+  var route: String?
+  var rtt: Int?
+  var tried: [String] = []
+  var udid: String?
   var peers = 0
   var lastContact: Date?
   var reads = 0
@@ -77,6 +90,15 @@ final class Panel {
     set { UserDefaults.standard.set(newValue, forKey: "looktap.touches"); refresh() }
   }
 
+  /**
+   Keep the screen on: no auto-lock while this app is in front (iOS lets no app keep the screen on behind another).
+   Kept across runs.
+   */
+  var awake: Bool {
+    get { UserDefaults.standard.bool(forKey: "looktap.awake") }
+    set { UserDefaults.standard.set(newValue, forKey: "looktap.awake"); UIApplication.shared.isIdleTimerDisabled = newValue; refresh() }
+  }
+
   /** Control on (the default) or off. Kept across runs, so a phone someone paused stays paused. */
   var allowed: Bool {
     get { UserDefaults.standard.object(forKey: "looktap.allowed") as? Bool ?? true }
@@ -88,6 +110,9 @@ final class Panel {
   private var list = UIStackView()
   private var toggle = UISwitch()
   private var touchesToggle = UISwitch()
+  private var awakeToggle = UISwitch()
+  private var linkNote = UILabel()
+  private var holdNote = UILabel()
   private var dot = UIView()
   private var timer: Timer?
 
@@ -122,6 +147,7 @@ final class Panel {
     w.rootViewController = build()
     w.isHidden = false
     window = w
+    UIApplication.shared.isIdleTimerDisabled = awake
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
     refresh()
   }
@@ -183,6 +209,19 @@ final class Panel {
     let touchesNote = text("Not available on iPhone: iOS lets no app draw over another. On a computer, looktap shot --mark draws the touch on a screenshot, and an app built with LooktapTouches.m can show it.", style: .footnote, color: .secondaryLabel)
     stack.addArrangedSubview(card("Control", [control, note, touchesRow, touchesNote, stop]))
 
+    // Troubleshoot: how the Mac reaches this phone, and what can be done from here when it's slow or can't.
+    linkNote = text("", style: .footnote, color: .secondaryLabel)
+    awakeToggle.onTintColor = accent
+    awakeToggle.addAction(UIAction { [weak self] a in self?.awake = (a.sender as? UISwitch)?.isOn ?? false }, for: .valueChanged)
+    let awakeRow = row("awake", "Keep the screen on", trail: awakeToggle)
+    let awakeNote = text("While this screen is in front, the iPhone doesn't lock. iOS lets no app keep the screen on behind another app: for a test of another app, set Auto-Lock to Never.", style: .footnote, color: .secondaryLabel)
+    let autoLock = button("Open Auto-Lock settings", color: accent) { Panel.openSettings("App-Prefs:root=DISPLAY&path=AUTOLOCK") }
+    let restart = button("Restart the runner", color: accent) { [weak self, weak vc] in self?.confirmRestart(from: vc) }
+    let developer = button("Open Developer settings", color: accent) { Panel.openSettings("App-Prefs:root=DEVELOPER_SETTINGS") }
+    let developerNote = text("Developer Mode, and Enable UI Automation. A first run on this iPhone: trust the developer in Settings › General › VPN & Device Management.", style: .footnote, color: .secondaryLabel)
+    holdNote = text("", style: .footnote, color: .secondaryLabel)
+    stack.addArrangedSubview(card("Troubleshoot", [row("link", "Link"), linkNote, awakeRow, awakeNote, autoLock, restart, developer, developerNote, holdNote]))
+
     // Build.
     stack.addArrangedSubview(card("This build", [row("expires", "Works until"), row("team", "Signed by"), row("version", "Version")]))
 
@@ -193,7 +232,7 @@ final class Panel {
 
     // Help.
     stack.addArrangedSubview(card("If looktap can't reach this iPhone", [
-      text("• Keep it unlocked while looktap works.\n• Connect it with a cable, or keep it on the same Wi-Fi as the Mac.\n• First run: trust the developer in Settings › General › VPN & Device Management.\n• Run looktap doctor on the Mac: it says what is wrong.", style: .footnote, color: .secondaryLabel),
+      text("In this order:\n1. Keep it unlocked while looktap works (Keep the screen on, above, or Auto-Lock: Never).\n2. Connect it with a cable: faster than Wi-Fi, and looktap uses it when it's there. On Wi-Fi, keep it on the same network as the Mac.\n3. Restart the runner, above.\n4. On the Mac, looktap doctor -d <this iPhone> says what is wrong, and looktap release <this iPhone> --all clears what's left holding it.\n5. First run: trust the developer in Settings › General › VPN & Device Management.", style: .footnote, color: .secondaryLabel),
     ]))
     return vc
   }
@@ -245,6 +284,29 @@ final class Panel {
     return outer
   }
 
+  private func button(_ title: String, color: UIColor, _ act: @escaping () -> Void) -> UIButton {
+    let b = UIButton(type: .system)
+    b.setTitle(title, for: .normal)
+    b.setTitleColor(color, for: .normal)
+    b.contentHorizontalAlignment = .leading
+    b.addAction(UIAction { _ in act() }, for: .touchUpInside)
+    return b
+  }
+
+  /** A Settings page by its App-Prefs address (not public: some iOS versions open Settings' front page instead), else Settings. */
+  static func openSettings(_ address: String) {
+    let app = UIApplication.shared
+    if let url = URL(string: address), app.canOpenURL(url) { return app.open(url) }
+    if let url = URL(string: UIApplication.openSettingsURLString) { app.open(url) }
+  }
+
+  private func confirmRestart(from vc: UIViewController?) {
+    let a = UIAlertController(title: "Restart the runner?", message: "It stops now, and looktap's next command (or looktap live) starts it again with a fresh test session, in a few seconds. A command running right now fails.", preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    a.addAction(UIAlertAction(title: "Restart", style: .destructive) { [weak self] _ in self?.onStop?() })
+    vc?.present(a, animated: true)
+  }
+
   private func confirmStop(from vc: UIViewController?) {
     let a = UIAlertController(title: "Stop the runner?", message: "looktap can't use this iPhone until its next command starts the runner again.", preferredStyle: .alert)
     a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
@@ -292,6 +354,19 @@ final class Panel {
     }
     rows["team"]?.text = signed.team ?? "unknown"
     rows["version"]?.text = version.isEmpty ? "—" : version
+
+    // Troubleshoot: the way in, as the Mac last measured it.
+    let trip = rtt.map { $0 < 1000 ? "\($0) ms" : String(format: "%.1f s", Double($0) / 1000) }
+    let slow = (rtt ?? 0) > 3000
+    rows["link"]?.text = [route ?? via, trip, slow ? "slow" : nil].compactMap { $0 }.joined(separator: " · ").nonEmpty ?? "not measured yet"
+    rows["link"]?.textColor = slow ? .systemOrange : .secondaryLabel
+    let wifi = (route ?? via ?? "").contains("Wi-Fi")
+    linkNote.text = !tried.isEmpty ? "Tried first, and didn't answer: \(tried.joined(separator: "; "))."
+      : slow ? (wifi ? "Slow over Wi-Fi: a cable is faster, and looktap uses it when it's plugged in." : "Slow even over the cable: a hub or a worn cable is the usual cause.")
+      : rtt == nil ? "The round trip shows after the next looktap command." : "The round trip looktap measured for this iPhone's last command."
+    let me = udid ?? "<this iPhone>"
+    holdNote.text = "Only one UI test session can drive an iPhone at a time. If looktap can't start here, another tool may hold it (Appium's WebDriverAgent, Maestro, an Xcode test). On the Mac: looktap who \(me) lists what holds it, and looktap release \(me) --all clears looktap's own."
+    awakeToggle.isOn = awake
 
     // The list only when it changed (rebuilding it each second would reset VoiceOver's place in it); the times always.
     let lines = recent.prefix(12).map { "\($0.at.timeIntervalSince1970)\($0.what)" }

@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.10.0
+
+- **A slow USB link to an Android phone is slow, not stuck.** The probe waits the adb timeout and 5 s more for the
+  phone's answer (20 s by default, was 10 s), and on a slow link every adb call waits at least three round trips
+  (up to 2 minutes), so commands crawl but work. The helper's start waits by the clock: it was 25 tries, and on a slow
+  link that took over a minute while the message said 5 s.
+- **Slow or stalled over USB, but on Wi-Fi too: looktap drives the phone over Wi-Fi** (after `looktap wifi`, the cable
+  can stay in), still under its USB serial, and says so. The choice is kept for a minute.
+- **Messages say what timed out, and for how long.** "The device did not answer `adb shell …` in 15 s, though adb
+  lists it" instead of blaming the adb server (which now gets 10 s to answer `adb devices`, not 3 s), with the Wi-Fi
+  fix and `LOOKTAP_ADB_TIMEOUT`.
+- **`doctor -d`** shows whether the same phone answers over Wi-Fi. `--fix` says what it does first, and doesn't
+  restart adb when the server and the phone both answer (a restart can't speed up a cable), or when the shell can't
+  ask and `--yes` wasn't given.
+- **The Android runner app has a Troubleshoot card** (`looktap runner install` updates it): the link looktap measured
+  (USB or Wi-Fi, its round trip, slow over 3 s, and why when looktap moved to Wi-Fi), a **Wireless debugging** switch
+  (looktap then uses Wi-Fi while USB is slow, cable still in), **Restart looktap's helper**, and **Open Developer
+  options** for turning USB debugging off and on, which works even with no helper running.
+- **`looktap who <device>` shows everything holding a device, and `looktap release <device> --all` clears it** for a
+  new session, on Android, iPhones and simulators. `who` lists each holder with its pid, age, who started it and
+  whether it's in use or left over: looktap commands, `live` and `mcp`, looktap's runner session or helper,
+  adb/simctl/devicectl calls, other tools (Appium, WebDriverAgent, Maestro, scrcpy, iproxy, idb, Instruments), adb
+  forwards and reverses, what runs on an Android phone, and the ways to an iPhone. `release --all` clears the
+  left-overs and looktap's own way in and says each thing it did; it keeps Metro's reverse rule and the CoreDevice
+  tunnel, and stops what someone may be using only with `--force`, after asking.
+- **Errors name what's in the way**: a busy device names the holder's pid and the release command; a stuck adb link
+  names the adb processes left waiting on it; an Android helper that won't answer names Appium or another tool on the
+  phone; an iPhone runner that won't start names WebDriverAgent, Maestro or an older session holding the phone.
+- **One Android app instead of two: the looktap runner is the Wi-Fi keeper too.** `looktap wifi --always` installs
+  or updates the runner (`com.looktap.app`) and switches its new **Keep it on** on, the same switch its Troubleshoot
+  card has; `--off` switches it off and leaves the app. Installing the runner replaces the old `com.looktap.wifi`
+  app, keeping Wireless debugging kept on. With the setting looktap grants at install, the runner switches Wireless
+  debugging itself, helper or not. Only adb's shell can switch Keep from outside the app.
+- **The iPhone runner app has a Troubleshoot card too**: the link (USB, Wi-Fi or the CoreDevice tunnel, the last
+  command's round trip, the routes that didn't answer), Restart the runner, Open Developer settings, and the
+  `looktap who` / `release --all` commands for this phone when another UI test session holds it. A phone gets it with
+  its next looktap command (the runner is rebuilt when its source changes).
+- **Keep the screen on**, so a phone doesn't lock mid-command. Android (the runner app's card, and `looktap live`):
+  Stay awake while plugged in (USB counts), and a 30-minute timeout unplugged, the phone's own timeout restored when
+  it's switched off. iPhone (the runner's card): no auto-lock while the runner is in front, and a shortcut to Auto-Lock
+  for a test of another app (iOS lets no app keep the screen on behind another).
+- **`looktap live` has a Troubleshoot panel** (with Control) for a device that's slow or stuck, one without a picture
+  too (click its name): the way to it, Wireless debugging and Keep it on for an Android phone, everything holding it,
+  and Restart looktap's helper, Clear left-overs and Stop everything (after a second click). It works on a thread of
+  its own, so the other devices' pictures don't stall while a stuck link is asked.
+- **`who`** lists `looktap live` while it shows a device in the browser, and clears holds whose process is gone. A
+  command on a slow link isn't taken for dead while one adb call blocks its heartbeat.
+
 ## 0.9.1
 
 - **`ls` lists an Android app's own number keys again.** A rule for iOS 27's number-pad keyboard (ten digit keys and

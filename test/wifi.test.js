@@ -26,11 +26,19 @@ test('-d <usb serial> finds the same phone over Wi-Fi once the cable is out', ()
   assert.equal(wifiTwin('NOPE', ids, () => ''), null);
 });
 
-test("the keeper looktap downloads is the version its manifest builds", async () => {
-  const { readFileSync } = await import('node:fs');
-  const { KEEPER_VERSION } = await import('../lib/wifi.js');
-  const manifest = readFileSync(new URL('../native/android-wifi/AndroidManifest.xml', import.meta.url), 'utf8');
-  assert.equal(Number(/android:versionCode="(\d+)"/.exec(manifest)[1]), KEEPER_VERSION);
+test('the runner looktap downloads is the version its manifest builds, and it is the Wi-Fi keeper too', async () => {
+  const { readFileSync, existsSync } = await import('node:fs');
+  const { COMPANION_VERSION } = await import('../lib/companion.js');
+  const manifest = readFileSync(new URL('../native/android-app/AndroidManifest.xml', import.meta.url), 'utf8');
+  assert.equal(Number(/android:versionCode="(\d+)"/.exec(manifest)[1]), COMPANION_VERSION);
+  // The keeper's boot receiver and job live in the runner now; only adb's shell may switch Keep (Arm).
+  assert.match(manifest, /RECEIVE_BOOT_COMPLETED/);
+  // Keep the screen on: Stay awake (a secure setting) and the screen timeout (WRITE_SETTINGS, an app op).
+  assert.match(manifest, /android\.permission\.WRITE_SETTINGS/);
+  assert.match(manifest, /<receiver android:name="\.Receiver"/);
+  assert.match(manifest, /<receiver android:name="\.Arm" android:exported="true" android:permission="android\.permission\.WRITE_SECURE_SETTINGS">/);
+  assert.match(manifest, /<service android:name="\.Keeper"/);
+  assert.equal(existsSync(new URL('../native/android-wifi', import.meta.url)), false);
 });
 
 test('connect: the address on the debugging screen → adb id, port 5555 when left out', () => {
