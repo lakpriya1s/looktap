@@ -51,3 +51,22 @@ test('Android devices: a phone, a Wear OS watch, and one that gives no answer', 
   assert.match(silentPhone.problem, /reconnect the cable/);
   assert.equal(formatDevice({ platform: 'android', kind: 'device', id: '192.168.1.96:5555', connection: 'Wi-Fi', ready: true, ...androidDevice('samsung\nSM-R860\n11\nwatch\n') }), 'android  192.168.1.96:5555  Samsung SM-R860 · device · Wear OS (Android 11) · Wi-Fi');
 });
+
+test('a slow phone is ready, said slow, with the hubs on its way; one that never answers names its hubs', () => {
+  // Answered, slowly: ready, with the round trip and the likely cause.
+  const row = { platform: 'android', kind: 'device', id: 'R83Y30R6V6M', connection: 'USB', ready: true, ...androidDevice('samsung\nSM-A065F\n16\nphone\n'), slow: 15700, hubs: 2 };
+  assert.equal(
+    formatDevice(row),
+    'android  R83Y30R6V6M  Samsung SM-A065F · device · Android 16 · USB · slow: 15.7 s for a round trip (commands work, but crawl); it goes through 2 USB hubs: plug the cable straight into the Mac (hubs are the usual cause of a slow or stalled adb link)',
+  );
+  // No answer within the probe's time (the adb timeout + 5 s): says how long it waited, the hubs, and the ways out.
+  const silent = androidDevice('', ' usb:2-1.1.1 product:a06xx model:SM_A065F', false, { limit: 20000, hubs: 2 });
+  assert.equal(silent.ready, false);
+  assert.equal(silent.name, 'SM A065F');
+  assert.match(silent.problem, /^adb gets no answer from it in 20 s, though adb lists it: wake and unlock it, or reconnect the cable; it goes through 2 USB hubs: plug the cable straight into the Mac/);
+  assert.match(silent.problem, /LOOKTAP_ADB_TIMEOUT=<seconds> gives it longer, or looktap wifi -d <serial>/);
+  assert.doesNotMatch(androidDevice('', '', false, { limit: 20000 }).problem, /hub/);
+  // Others on this computer sharing its adb link (a logcat, scrcpy) follow the slow note.
+  const shared = formatDevice({ ...row, hubs: 0, others: 'Also using it on this computer, over the same adb link: 1 adb client (pid 812, for 1h00m).' });
+  assert.match(shared, /· slow: 15\.7 s for a round trip \(commands work, but crawl\)\. Also using it on this computer, over the same adb link: 1 adb client \(pid 812, for 1h00m\)\.$/);
+});

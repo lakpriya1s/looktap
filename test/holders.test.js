@@ -265,3 +265,23 @@ test("looktap live's Troubleshoot panel: the way to the device, what holds it, a
   await assert.rejects(fix('FAKE123', 'shell'), /unknown fix/);
 });
 
+
+test('a slow phone: what else on this computer shares its adb link, and what clears it (nothing asked of the phone)', () => {
+  const base = { device: 'R83Y30R6V6M', ids: ['R83Y30R6V6M'], dead: [], leased: [], forwards: [], reverses: [], phone: [], via: null, unreachable: [], android: true, platform: 'android' };
+  const proc = (pid, kind, tool, command, secs, more = {}) => ({ pid, ppid: 500, kind, tool, command, secs, parent: 'zsh (pid 500)', lease: null, orphan: false, byLooktap: false, stale: false, ...more });
+  assert.equal(h.othersNote({ ...base, mac: [] }), '');
+  const said = h.othersNote({
+    ...base,
+    mac: [
+      proc(812, 'adb', 'adb', 'adb -s R83Y30R6V6M logcat', 3600),
+      proc(813, 'adb', 'adb', 'adb -s R83Y30R6V6M shell echo ok', 1200, { orphan: true, ppid: 1, stale: true }),
+      proc(900, 'tool', 'scrcpy', 'scrcpy -s R83Y30R6V6M', 300),
+    ],
+  });
+  assert.equal(
+    said,
+    " Also using it on this computer, over the same adb link: 2 adb clients (oldest: pid 812, for 1h00m, 1 left over), 1 scrcpy (pid 900, for 5m00s). If they aren't yours: looktap release R83Y30R6V6M --all clears the one nobody is using; --all --force also stops the 2 in use, after asking (looktap who R83Y30R6V6M lists them).",
+  );
+  // Only ones in use: --force is the way, named in full.
+  assert.match(h.othersNote({ ...base, mac: [proc(900, 'tool', 'scrcpy', 'scrcpy -s R83Y30R6V6M', 300)] }), /If they aren't yours: looktap release R83Y30R6V6M --all --force stops the one in use, after asking \(looktap who/);
+});
