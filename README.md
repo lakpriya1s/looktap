@@ -1570,6 +1570,19 @@ on macOS.
 </details>
 
 <details>
+<summary><strong>What is <code>dtpasteboardd</code>, and why does the simulator paste the wrong text?</strong></summary>
+
+`dtpasteboardd` is the CoreDevice daemon that Xcode 27 uses to mirror the Mac's clipboard into its simulators. The
+mirror wins over `xcrun simctl pbcopy`: you copy text into the simulator, and a paste gives you whatever was on the
+Mac's clipboard instead, such as an old code.
+
+`looktap paste <text>` handles it. It sets the simulator's clipboard with `simctl pbcopy` and reads it back with
+`simctl pbpaste`. When the mirror has replaced the text, looktap puts it on the Mac's clipboard for the mirror to
+carry in, pastes, then puts back what the Mac's clipboard held. If neither way reaches the simulator, it says so
+and exits 1, and `type` is the fallback (`fill` and `code` already fall back to typing).
+</details>
+
+<details>
 <summary><strong>Will an Xcode update break it?</strong></summary>
 
 It can. The iOS helper uses private simulator frameworks, like `idb` does. `looktap doctor` tells you if something
